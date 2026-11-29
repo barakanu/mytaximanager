@@ -1,0 +1,11 @@
+{
+  "name": "mtm-worker-runtime",
+  "private": true,
+  "type": "module",
+  "description": "Production-only dependencies for the bundled worker image, installed with pnpm from the lockfile beside this file. Versions follow the workspace: pnpm check:image-deps.",
+  "dependencies": {
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "pg": "8.23.1"
+  }
+}

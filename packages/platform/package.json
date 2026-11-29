@@ -1,0 +1,44 @@
+{
+  "name": "@mtm/platform",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "description": "Shared adapters: security, i18n, observability and object storage. Facets are imported by subpath.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./security": "./src/security/index.ts",
+    "./security/cookie-security": "./src/security/cookie-security.ts",
+    "./security/production-env": "./src/security/production-env.ts",
+    "./i18n": "./src/i18n/index.ts",
+    "./i18n/messages/*": "./messages/*",
+    "./i18n/error-boundary/*": "./messages/error-boundary/*",
+    "./observability": "./src/observability/index.ts",
+    "./observability/node": "./src/observability/node.ts",
+    "./observability/testing": "./src/observability/testing.ts",
+    "./storage": "./src/storage/index.ts",
+    "./storage/settings": "./src/storage/settings.ts",
+    "./storage/testing": "./src/storage/testing/fake-object-store.ts"
+  },
+  "scripts": {
+    "setup": "tsx scripts/ensure-bucket.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1161.0",
+    "@aws-sdk/s3-request-presigner": "3.1161.0",
+    "@mtm/domain": "workspace:*",
+    "@smithy/node-http-handler": "4.14.1",
+    "hash-wasm": "4.12.0",
+    "intl-messageformat": "12.1.4"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "dotenv": "catalog:",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

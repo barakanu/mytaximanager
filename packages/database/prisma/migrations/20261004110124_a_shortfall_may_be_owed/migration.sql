@@ -1,0 +1,2 @@
+-- AlterEnum
+ALTER TYPE "DebtType" ADD VALUE 'DRIVER_ARREARS';

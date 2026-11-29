@@ -1,0 +1,41 @@
+{
+  "name": "@mtm/services",
+  "private": true,
+  "type": "module",
+  "description": "Application services: transactions, idempotence and reporting. Shared by the web app and the worker.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./audit-origin": "./src/audit/origin.ts",
+    "./environment": "./src/environment.ts",
+    "./fleet-binding": "./src/fleet-binding.ts",
+    "./job-outcome": "./src/notifications/job-outcome.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "vapid": "tsx scripts/generate-vapid.ts",
+    "demo": "tsx scripts/demo/write.ts"
+  },
+  "dependencies": {
+    "@mtm/database": "workspace:*",
+    "@mtm/domain": "workspace:*",
+    "@mtm/platform": "workspace:*",
+    "@simplewebauthn/server": "14.0.3",
+    "nodemailer": "10.3.1",
+    "web-push": "3.6.7"
+  },
+  "devDependencies": {
+    "@mtm/tsconfig": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/nodemailer": "8.0.2",
+    "@types/web-push": "3.6.4",
+    "@vitest/coverage-v8": "catalog:",
+    "dotenv": "catalog:",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

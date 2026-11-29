@@ -1,0 +1,5 @@
+﻿date,partner,amount_minor_units,amount,currency,reference,purpose,foreign_currency,foreign_amount_minor_units,foreign_fees_minor_units,foreign_minor_unit_exponent,voided_on,void_reason,recorded_at,contribution_id
+2026-06-01,Second partner,50000,50000,XAF,,,EUR,7700,300,2,,,2026-06-01T07:00:00.000Z,00000006-0000-7000-8000-000000000001
+2026-06-01,Test partner,100000,100000,XAF,REF-A,Moto 3,,,,,,,2026-06-01T07:00:00.000Z,00000006-0000-7000-8000-000000000002
+2026-06-01,Test partner,20000,20000,XAF,REF-C,,,,,,2026-06-01,duplicate transfer,2026-06-01T07:00:00.000Z,00000006-0000-7000-8000-000000000003
+2026-06-03,Test partner,30000,30000,XAF,,"Spare parts, tyres",,,,,,,2026-06-03T07:00:00.000Z,00000006-0000-7000-8000-000000000004

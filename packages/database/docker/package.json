@@ -1,0 +1,10 @@
+{
+  "name": "mtm-migrate-runtime",
+  "private": true,
+  "type": "module",
+  "description": "Production-only dependencies for the one-shot migrate image, installed with pnpm from the lockfile beside this file. Versions follow the workspace: pnpm check:image-deps.",
+  "dependencies": {
+    "pg": "8.23.1",
+    "prisma": "7.10.1"
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "*": "node scripts/no-private-data.mjs",
+  "*.{ts,tsx,mts,cts,js,mjs,cjs,json,jsonc,yml,yaml,md,css}": "prettier --write"
+}

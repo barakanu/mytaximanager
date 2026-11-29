@@ -1,0 +1,2062 @@
+// MyTaxiManager — data model
+//
+// Guiding principles:
+//   1. Facts live in tables, not in JSON blobs or in application constants
+//      the running process cannot query. Each variable is a column, each
+//      observation is a row, each kind of observation is a table.
+//   2. Amounts are integer minor units of the operating currency. A
+//      fractional amount is always a bug. Do not persist balances: recompute
+//      with SUM(amount). Do not persist flags that can be derived from those
+//      sums — they drift.
+//   3. `LedgerEntry` is append-only. A correction adds a reversing entry; it
+//      never edits or deletes an existing one. Money documents (revenues,
+//      expenses, contributions, repayments) are voided, never soft-deleted
+//      with a generic `deletedAt` and never hard-deleted.
+//   4. Every write originating from the field carries a unique
+//      `clientMutationId`, so an offline client can replay a request without
+//      ever creating a duplicate.
+//   5. Master data that is still updated in place (fleet, people, debts,
+//      accounts, operating terms) leaves an append-only row in `audit_events`.
+//   6. A closed vocabulary is a Prisma enum when ledger SQL reads the value
+//      (`Account`, `LedgerEntryKind`, `DebtType`, `RevenueType` and their
+//      neighbours below); everything else is TEXT held to its words by a CHECK.
+//   7. Row timestamps are the database's: `maintain_row_timestamps` pins
+//      `createdAt` and stamps `updatedAt` on every real change. `@updatedAt`
+//      stays for the client's types; the trigger is the guarantee.
+//
+// Everything Prisma cannot express — CHECKs, partial and expression indexes,
+// the EXCLUDE, every function and trigger — lives in the migrations: the
+// baseline, `prisma/migrations/20260927000000_baseline/migration.sql`, and each
+// migration after it, which names the guarantee it adds in its header.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------- Fleets
+
+/// Whether a fleet may write its books. Whether a trial has run out is not
+/// stored: it is `trialEndsAt` against the clock, read in one place in the
+/// domain, so no row has to be rewritten at midnight.
+enum FleetStatus {
+  /// Inside the trial: the books can be written until `trialEndsAt`.
+  TRIAL
+  /// Access confirmed by a platform operator: the books can be written
+  /// (through `paidThroughOn`, when one is set).
+  ACTIVE
+  /// Closed by a platform operator. Everything recorded stays readable;
+  /// nothing is written.
+  SUSPENDED
+}
+
+/// One customer: a set of books. Every fact of the fleet carries its id.
+///
+/// Never deleted. What it may write (`status`, `trialEndsAt`, `paidThroughOn`)
+/// changes only under a platform operator's actor, or the schema owner (a
+/// trigger); a manager changes the name and the contact telephone. The id,
+/// the reference and the acceptance of the terms never change.
+model Fleet {
+  id              String      @id @default(uuid(7)) @db.Uuid
+  /// What the owner calls the fleet. At most 120 characters, never blank (a CHECK).
+  name            String
+  /// The short code a payer writes on a transfer or a mobile-money payment:
+  /// `MT-` and six letters and digits that cannot be misread (a CHECK).
+  reference       String      @unique @default(dbgenerated("new_fleet_reference()"))
+  /// Where the platform reaches the fleet's owner, as they typed it. Optional.
+  contactPhone    String?
+  /// Postal address printed on paid invoices as the buyer. Optional free text.
+  billingAddress  String?
+  /// When the person who opened the fleet accepted the terms. Null on a fleet
+  /// that predates the record.
+  termsAcceptedAt DateTime?   @db.Timestamptz(3)
+  status          FleetStatus @default(TRIAL)
+  /// End of the trial. Required while the status is TRIAL (a CHECK); null on a
+  /// fleet that never had one.
+  trialEndsAt     DateTime?   @db.Timestamptz(3)
+  /// The last day an operator confirmed payment for. Null on an ACTIVE fleet
+  /// means no end date (a fleet migrated from a single-fleet database, or one
+  /// the operator has not dated).
+  paidThroughOn   DateTime?   @db.Date
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  memberships Membership[]
+  operation   Operation?
+  settings    FleetSettings?
+
+  schedulerRuns          SchedulerRun[]
+  notificationDeliveries NotificationDelivery[]
+  productFeedback        ProductFeedback[]
+  connectionEvents       ConnectionEvent[]
+  auditEvents            AuditEvent[]
+
+  motorcycles          Motorcycle[]
+  motorcycleTerms      MotorcycleTerms[]
+  motorcycleStandDowns MotorcycleStandDown[]
+  motorcyclePapers     MotorcyclePaper[]
+  motorcycleSales      MotorcycleSale[]
+  drivers              Driver[]
+  driverPapers         DriverPaper[]
+  driverSuspensions    DriverSuspension[]
+  assignments          Assignment[]
+  logEntries           LogEntry[]
+  tasks                Task[]
+  workingWeeks         WorkingWeek[]
+
+  revenues              Revenue[]
+  expenses              Expense[]
+  contributions         Contribution[]
+  contributionTransfers ContributionTransfer[]
+  debts                 Debt[]
+  repayments            Repayment[]
+  payouts               Payout[]
+  cashCounts            CashCount[]
+  ledgerEntries         LedgerEntry[]
+  periodClosings        PeriodClosing[]
+
+  attachments   Attachment[]
+  uploadTickets UploadTicket[]
+
+  subscriptionPayments SubscriptionPayment[]
+  invitations          Invitation[]
+
+  @@map("fleets")
+}
+
+/// A person who runs the platform: reads every fleet's account, records what a
+/// fleet paid, extends a trial, closes or reopens writing. Written only by the
+/// schema owner's tool (`pnpm operator:grant`); the application reads it.
+model PlatformOperator {
+  userId    String   @id @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@map("platform_operators")
+}
+
+/// What a fleet paid the platform, or says it paid.
+///
+/// A manager declares a payment (`DECLARED`); a platform operator confirms it,
+/// which dates the days it opens and numbers its receipt, or rejects it. An
+/// operator may also record a payment directly as confirmed. A decided row
+/// never changes again, except that a confirmed one may be voided with a note
+/// (a trigger). `status`, `method` and `plan` are text held to the domain's
+/// words by CHECKs (`@mtm/domain` pricing).
+model SubscriptionPayment {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  fleetId          String    @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet            Fleet     @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  status           String
+  method           String
+  /// Minor units of `currencyCode`. Positive (a CHECK).
+  amount           Int
+  currencyCode     String
+  /// How many months the payment is for: 1 to 36 (a CHECK).
+  months           Int
+  /// The plan its amount was worked out from.
+  plan             String
+  /// The day the payer says the money left.
+  paidOn           DateTime  @db.Date
+  /// The payer's own reference: a mobile-money transaction id, a transfer's.
+  payerReference   String?
+  /// The first and last day of writing this payment opens. Set when confirmed.
+  coversFrom       DateTime? @db.Date
+  coversThrough    DateTime? @db.Date
+  /// Invoice number (`FAC-YYYY-NNNN`), assigned when confirmed. Column name
+  /// kept from the receipt era; the value is the commercial invoice id.
+  receiptNumber    String?   @unique
+  /// Credit note (`AVO-YYYY-NNNN`) assigned when a confirmed invoice is voided.
+  creditNoteNumber String?   @unique
+  declaredById     String?   @db.Uuid
+  declaredBy       User?     @relation("PaymentDeclarer", fields: [declaredById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decidedById      String?   @db.Uuid
+  decidedBy        User?     @relation("PaymentDecider", fields: [decidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decidedAt        DateTime? @db.Timestamptz(3)
+  /// The operator's note: why it was rejected or voided, or anything kept.
+  note             String?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@index([fleetId, createdAt])
+  @@index([status])
+  @@map("subscription_payments")
+}
+
+/// A link a manager hands out so someone joins the fleet with a role.
+///
+/// Only the digest of the token is stored. Good once, until `expiresAt`, unless
+/// revoked. Accepting seats the person; the row records who and when.
+model Invitation {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  fleetId      String    @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet        Fleet     @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  role         Role
+  tokenHash    String    @unique
+  createdById  String    @db.Uuid
+  createdBy    User      @relation("InvitationAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  expiresAt    DateTime  @db.Timestamptz(3)
+  acceptedAt   DateTime? @db.Timestamptz(3)
+  acceptedById String?   @db.Uuid
+  acceptedBy   User?     @relation("InvitationAcceptor", fields: [acceptedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  revokedAt    DateTime? @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@index([fleetId, createdAt])
+  @@map("invitations")
+}
+
+/// A person's place in one fleet, and the role they hold there.
+///
+/// The person is global (`User`); the role is per fleet. The same account may
+/// manage one fleet and be a partner in another. Never deleted: a person who
+/// leaves is made inactive, because their name stays on what they recorded.
+/// `fleetId` and `userId` never change (a trigger); `role` and `isActive` do,
+/// each change on the trail.
+model Membership {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  fleetId  String  @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet    Fleet   @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  userId   String  @db.Uuid
+  user     User    @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  role     Role
+  /// Out of this fleet, not out of the account (`User.isActive` is that).
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  /// The sessions working in this fleet as this person.
+  sessions Session[]
+
+  @@unique([fleetId, userId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+// ------------------------------------------------------------------- Accounts
+
+enum Role {
+  /// Runs the fleet on the ground: records revenue, expenses, drivers.
+  MANAGER
+  /// Runs the fleet and holds capital: same powers as a manager, named on capital.
+  MANAGER_PARTNER
+  /// Invests remotely: reads everything, records their own capital contributions.
+  PARTNER
+}
+
+model User {
+  id                         String    @id @default(uuid(7)) @db.Uuid
+  /// Short handle typed at sign-in. Optional, because some people prefer an
+  /// address; at least one of the two must be present, which a CHECK enforces.
+  username                   String?   @unique
+  /// Optional for the same reason: not everyone running a fleet has an email
+  /// address, and requiring one would exclude them from their own ledger.
+  /// Stored lowercase (a CHECK), and unique whatever the case (an index on
+  /// lower(email)), because sign-in lowercases what is typed.
+  email                      String?   @unique
+  name                       String
+  passwordHash               String
+  /// Short PIN used to unlock the installed app without retyping the password.
+  pinHash                    String?
+  /// Language the app ships, constrained by the `locales` table. No default:
+  /// which language an account reads is the writer's to say — the caller's
+  /// choice, or `@mtm/platform/i18n`'s configured default — never the schema's.
+  locale                     String
+  supportedLocale            Locale    @relation(fields: [locale], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  isActive                   Boolean   @default(true)
+  /// When personal identifiers were scrubbed. The row stays for ledger attribution.
+  erasedAt                   DateTime? @db.Timestamptz(3)
+  /// The password must be replaced before the books open: it was issued to the
+  /// holder, or it was theirs and sign-in found it too easy to guess. Until
+  /// they pick another, a session reaches the change-password screen and
+  /// nothing else. A CHECK keeps an unlock code from coexisting with it.
+  mustChangePassword         Boolean   @default(false)
+  /// When an issued password stops opening anything. Set with the flag for a
+  /// password somebody else chose, and left unset when the holder chose the
+  /// password themselves: that one does not expire, it only has to be replaced.
+  /// An expiry without the flag is refused.
+  temporaryPasswordExpiresAt DateTime? @db.Timestamptz(3)
+  /// Receives the weekly digest by email. Turned off from the account's settings.
+  weeklyDigest               Boolean   @default(true)
+  /// When the holder proved they can read `email`. Null while the address is
+  /// unproved, and whenever the address changes. An account with no address
+  /// stays null: the books do not wait on a mailbox.
+  emailVerifiedAt            DateTime? @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  /// The fleets this person belongs to, and the role held in each.
+  memberships          Membership[]
+  sessions             Session[]
+  connectionEvents     ConnectionEvent[]
+  trustedDevices       TrustedDevice[]
+  webAuthnCredentials  WebAuthnCredential[]
+  webAuthnChallenges   WebAuthnChallenge[]
+  totpCredential       TotpCredential?
+  mfaPending           MfaPending[]
+  uploadTickets        UploadTicket[]
+  pushSubscriptions    PushSubscription[]
+  contributions        Contribution[]
+  contributionsCreated Contribution[]         @relation("ContributionAuthor")
+  motorcyclesBrought   Motorcycle[]           @relation("MotorcycleContributor")
+  debtsCreated         Debt[]                 @relation("DebtAuthor")
+  repaymentsCreated    Repayment[]            @relation("RepaymentAuthor")
+  ledgerEntriesCreated LedgerEntry[]          @relation("LedgerEntryAuthor")
+  revenuesCreated      Revenue[]              @relation("RevenueAuthor")
+  revenuesVoided       Revenue[]              @relation("RevenueVoider")
+  expensesCreated      Expense[]              @relation("ExpenseAuthor")
+  expensesVoided       Expense[]              @relation("ExpenseVoider")
+  contributionsVoided  Contribution[]         @relation("ContributionVoider")
+  repaymentsVoided     Repayment[]            @relation("RepaymentVoider")
+  debtsVoided          Debt[]                 @relation("DebtVoider")
+  debtsWrittenOff      Debt[]                 @relation("DebtWriteOff")
+  periodsClosed        PeriodClosing[]        @relation("PeriodCloser")
+  salesRecorded        MotorcycleSale[]       @relation("SaleAuthor")
+  salesVoided          MotorcycleSale[]       @relation("SaleVoider")
+  payoutsReceived      Payout[]               @relation("PayoutPartner")
+  payoutsRecorded      Payout[]               @relation("PayoutAuthor")
+  payoutsVoided        Payout[]               @relation("PayoutVoider")
+  cashCountsRecorded   CashCount[]            @relation("CashCountAuthor")
+  cashCountsVoided     CashCount[]            @relation("CashCountVoider")
+  attachments          Attachment[]
+  auditEvents          AuditEvent[]
+  notificationsSent    NotificationDelivery[]
+  tasksCreated         Task[]                 @relation("TaskAuthor")
+  tasksCompleted       Task[]                 @relation("TaskCompleter")
+  logEntriesWritten    LogEntry[]             @relation("LogEntryAuthor")
+  standDownsDeclared   MotorcycleStandDown[]  @relation("StandDownAuthor")
+  standDownsVoided     MotorcycleStandDown[]  @relation("StandDownVoider")
+  suspensionsDeclared  DriverSuspension[]     @relation("SuspensionAuthor")
+  suspensionsVoided    DriverSuspension[]     @relation("SuspensionVoider")
+  platformOperator     PlatformOperator?
+  paymentsDeclared     SubscriptionPayment[]  @relation("PaymentDeclarer")
+  paymentsDecided      SubscriptionPayment[]  @relation("PaymentDecider")
+  invitationsCreated   Invitation[]           @relation("InvitationAuthor")
+  invitationsAccepted  Invitation[]           @relation("InvitationAcceptor")
+  passwordResets       PasswordReset[]
+  emailVerifications   EmailVerification[]
+  accountNotices       AccountNotice[]
+  productFeedback      ProductFeedback[]
+
+  @@map("users")
+}
+
+/// A link sent to an account's address to choose a new password.
+///
+/// Only the digest of the token is stored; the row is deleted when used, and
+/// is worth nothing after `expiresAt`. Not a fleet's: a person is global.
+model PasswordReset {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tokenHash String   @unique
+  expiresAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("password_resets")
+}
+
+/// A link sent to prove an account can read its address.
+///
+/// Only the digest of the token is stored. The address it was sent to is
+/// kept so a later change of address cannot be proved by the old link. The
+/// row is deleted when used, and is worth nothing after `expiresAt`.
+model EmailVerification {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  email     String
+  tokenHash String   @unique
+  expiresAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("email_verifications")
+}
+
+/// Something the platform already told this person, kept where they can read it.
+///
+/// Written beside the billing mail (a payment decided, a trial extended, a
+/// reminder that writing is about to close). `dedupeKey` makes a retry of the
+/// same fact a no-op. Not a fleet's row: a person may sit in more than one.
+model AccountNotice {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  userId       String    @db.Uuid
+  user         User      @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Which sentence to show. Checked in SQL.
+  kind         String
+  /// One row per fact: a retry of the same mail does not stack a second notice.
+  dedupeKey    String    @unique
+  days         Int?
+  fleetName    String?
+  amount       Int?
+  currencyCode String?
+  throughOn    DateTime? @db.Date
+  note         String?
+  href         String
+  readAt       DateTime? @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@index([userId, createdAt])
+  @@map("account_notices")
+}
+
+/// A short note a manager sends the operator: a bug or an idea, not a thread.
+model ProductFeedback {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  fleetId   String   @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet     Fleet    @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  authorId  String   @db.Uuid
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  body      String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([fleetId, createdAt])
+  @@map("product_feedback")
+}
+
+/// Where each scheduled worker job stands against its own timetable, for one fleet.
+///
+/// A slot is the instant a job was due (Monday 08:00 in the fleet's zone). The
+/// worker runs a job when its most recent slot has no success recorded and is
+/// not yet too old to be worth catching up; a failure is retried with backoff
+/// until then. See `apps/worker/src/schedule.ts`.
+model SchedulerRun {
+  fleetId             String    @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet               Fleet     @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  jobName             String
+  /// When the last successful run finished. Null until one has.
+  lastSucceededAt     DateTime? @db.Timestamptz(3)
+  /// The slot that run satisfied: a slot at or before this needs no run.
+  lastSucceededSlotAt DateTime? @db.Timestamptz(3)
+  /// The slot the current run of failures belongs to; null after a success.
+  failedSlotAt        DateTime? @db.Timestamptz(3)
+  failedAttempts      Int       @default(0)
+  lastFailedAt        DateTime? @db.Timestamptz(3)
+  /// Not retried before this instant.
+  nextAttemptAt       DateTime? @db.Timestamptz(3)
+  /// Error class name only — never a message, which may carry an address.
+  lastError           String?
+
+  @@id([fleetId, jobName])
+  @@map("scheduler_runs")
+}
+
+/// The same slot state for a job that belongs to no fleet: the purges of
+/// sessions, ephemera and object deletions.
+model PlatformJobRun {
+  jobName             String    @id
+  lastSucceededAt     DateTime? @db.Timestamptz(3)
+  lastSucceededSlotAt DateTime? @db.Timestamptz(3)
+  failedSlotAt        DateTime? @db.Timestamptz(3)
+  failedAttempts      Int       @default(0)
+  lastFailedAt        DateTime? @db.Timestamptz(3)
+  nextAttemptAt       DateTime? @db.Timestamptz(3)
+  /// Error class name only — never a message, which may carry an address.
+  lastError           String?
+
+  @@map("platform_job_runs")
+}
+
+/// Whether a passkey is required of every account.
+///
+/// One row, `id = 'current'` (a CHECK). Off until a platform operator turns it
+/// on. The column is frozen true (`freeze_facts_except` leaves only
+/// `updatedAt`); the application reads it for coverage and never writes it.
+model PlatformSettings {
+  /// The one row.
+  id                  String   @id
+  /// Every account owes a second factor (passkey or TOTP). Locked on.
+  requireMfa          Boolean  @default(true)
+  /// How fleets pay the platform: one mobile-money account per line, as the
+  /// operator wrote them, and a bank account. Every field below is optional,
+  /// never blank, and edited by an operator from the console.
+  paymentMobileMoney  String?
+  paymentIban         String?
+  paymentAccountName  String?
+  paymentInstructions String?
+  /// How fleets reach the platform.
+  supportEmail        String?
+  supportWhatsapp     String?
+  /// Where the platform tells its operator about signups and declared payments.
+  notifyEmail         String?
+  /// Who sells: printed on the terms, the privacy notice and every invoice.
+  legalName           String?
+  legalAddress        String?
+  legalEmail          String?
+  legalForm           String?
+  legalSiret          String?
+  legalRcs            String?
+  legalVatNumber      String?
+  /// `franchise`, `export` or `standard` (a CHECK): how VAT splits an invoice.
+  vatRegime           String   @default("export")
+  /// Used only under the standard regime.
+  vatRatePercent      Int      @default(20)
+  createdAt           DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@map("platform_settings")
+}
+
+/// One person reached by one scheduled message.
+///
+/// A reminder or digest that reached three people out of four is retried for
+/// the fourth; this row is how the retry knows not to write to the other three
+/// again. Keyed by the business day the message is about (the week's Monday for
+/// the digest). Pruned after a few weeks by the ephemera purge.
+model NotificationDelivery {
+  fleetId     String   @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet       Fleet    @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  jobName     String
+  forDay      DateTime @db.Date
+  userId      String   @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// PUSH | EMAIL, checked in SQL.
+  channel     String
+  deliveredAt DateTime @default(now()) @db.Timestamptz(3)
+
+  /// One person in two fleets gets two digests.
+  @@id([fleetId, jobName, forDay, userId])
+  @@index([userId])
+  @@index([deliveredAt])
+  @@map("notification_deliveries")
+}
+
+/// A language the application actually ships.
+///
+/// Copy lives in the message catalogues, not here. This table exists so a
+/// preference cannot name a language the process has no catalogue for.
+model Locale {
+  code          String          @id
+  users         User[]
+  fleetSettings FleetSettings[]
+
+  @@map("locales")
+}
+
+model Session {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  /// Only the SHA-256 digest of the opaque token is stored, never the token.
+  tokenHash         String    @unique
+  userId            String    @db.Uuid
+  user              User      @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  expiresAt         DateTime  @db.Timestamptz(3)
+  lastSeenAt        DateTime  @default(now()) @db.Timestamptz(3)
+  /// When the password was last typed again on this session, to confirm an act
+  /// that cannot be undone. A short window after it covers the next such act.
+  reauthenticatedAt DateTime? @db.Timestamptz(3)
+  userAgent         String?
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+
+  /// The fleet this session is working in. Null from sign-in until one is
+  /// chosen, and again when its membership ends. Only a fleet the person holds
+  /// an active membership of can be named: the key below is a membership's.
+  fleetId    String?     @default(dbgenerated("current_fleet()")) @db.Uuid
+  membership Membership? @relation(fields: [fleetId, userId], references: [fleetId, userId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+/// How someone opened a session: successful password sign-in or unlock.
+///
+/// Append-only for ordinary use. Personal fields (address, User-Agent) may be
+/// scrubbed when the account's personal data is erased; the fact, the moment
+/// and the role they held stay. There is no UI that deletes a row.
+///
+/// `kind` is text with a CHECK (SIGN_IN | UNLOCK), not a Prisma enum: it is
+/// auth plumbing, not the vocabulary of the fleet, and the domain's enum
+/// conformance suite covers only business enums.
+model ConnectionEvent {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  userId     String   @db.Uuid
+  user       User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// The fleet in view when the act happened, null when there was none. Never updated.
+  fleetId    String?  @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet      Fleet?   @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// SIGN_IN | UNLOCK — checked in SQL.
+  kind       String
+  /// The role they held when they connected, copied by the database from the
+  /// membership of `fleetId` as the row is written (`copy_actor_role`). Null on
+  /// rows written before the column existed, and with no fleet. A later change
+  /// of role does not rewrite it.
+  actorRole  String?
+  occurredAt DateTime @default(now()) @db.Timestamptz(3)
+  /// Trusted client address (`X-Forwarded-For` via TRUSTED_PROXY_HOPS), or null.
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, occurredAt(sort: Desc)])
+  /// `listActivity`: a fleet's newest connections across accounts.
+  @@index([fleetId, occurredAt(sort: Desc), id(sort: Desc)])
+  @@map("connection_events")
+}
+
+/// A browser that has already proved it knows the password.
+///
+/// It stores no secret of its own. The cookie's token says "this is the same
+/// browser"; the PIN says "this is the same person". Either on its own is
+/// worthless, which is what makes a four-digit code acceptable here and
+/// nowhere else.
+model TrustedDevice {
+  /// Public id for the settings list (forget this device). Not the cookie.
+  id             String   @unique @default(uuid(7)) @db.Uuid
+  /// Only the SHA-256 digest of the opaque cookie token, never the token.
+  tokenHash      String   @id
+  userId         String   @db.Uuid
+  user           User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// User agent, so the owner can recognise it in the device list.
+  label          String?
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  lastUsedAt     DateTime @default(now()) @db.Timestamptz(3)
+  /// When a second factor last vouched for this browser (PIN unlock skips MFA
+  /// until this goes stale — `TRUSTED_DEVICE_MFA_DAYS`).
+  mfaSatisfiedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("trusted_devices")
+}
+
+/// Failed sign-in window, keyed on a hash of the identifier.
+///
+/// The identifier itself is never stored: a leaked table must not become a
+/// list of accounts. The running application reads this instead of an
+/// in-process map so a restart cannot reset the throttle.
+model SignInAttempt {
+  identityHash   String   @id
+  attempts       Int
+  firstAttemptAt DateTime @db.Timestamptz(3)
+
+  @@map("sign_in_attempts")
+}
+
+/// A phishing-resistant authenticator bound to an account (WebAuthn / passkey).
+///
+/// The public key and credential id are what the browser proved; the counter
+/// detects cloned authenticators. Removing the last credential puts the
+/// account back behind the enrollment gate on the next sign-in.
+model WebAuthnCredential {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  userId       String   @db.Uuid
+  user         User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Base64url credential id from the authenticator, unique across accounts.
+  credentialId String   @unique
+  /// COSE public key bytes, base64url-encoded.
+  publicKey    String
+  /// Signature counter; a drop means the authenticator may have been cloned.
+  counter      BigInt   @default(0)
+  /// Optional transports hint from the authenticator (comma-separated).
+  transports   String?
+  /// Label the holder chose, or a short default.
+  label        String?
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  lastUsedAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("webauthn_credentials")
+}
+
+/// A short-lived WebAuthn challenge (registration or authentication).
+///
+/// Ephemeral: deleted when consumed or when it expires. The challenge bytes
+/// never leave the server except inside the options JSON the browser gets.
+model WebAuthnChallenge {
+  /// Opaque token the browser round-trips with the attestation/assertion.
+  id        String   @id
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// registration | authentication
+  purpose   String
+  challenge String
+  expiresAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("webauthn_challenges")
+}
+
+/// A TOTP authenticator (Authy / Google Authenticator) bound to an account.
+///
+/// One verified secret per account. `verifiedAt` is null while enrollment is
+/// unfinished; a finished enrollment refuses a second begin until this row is
+/// removed. `lastStep` is the time-window counter of the last accepted code,
+/// so the same window cannot be reused.
+model TotpCredential {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  userId     String    @unique @db.Uuid
+  user       User      @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Raw shared secret (20 bytes). Shown once as base32 at enrollment.
+  secret     Bytes
+  label      String?
+  verifiedAt DateTime? @db.Timestamptz(3)
+  lastStep   BigInt?
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  lastUsedAt DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@map("totp_credentials")
+}
+
+/// A password that succeeded but still owes a second-factor assertion.
+///
+/// Only the digest of the opaque cookie token is stored. Expires in minutes;
+/// settling MFA deletes the row and opens a real session.
+model MfaPending {
+  tokenHash            String   @id
+  userId               String   @db.Uuid
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Digest verified at password time; opening the session still checks it.
+  expectedPasswordHash String
+  expiresAt            DateTime @db.Timestamptz(3)
+  createdAt            DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("mfa_pending")
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
+// ---------------------------------------------------------------------- Fleet
+
+/// Whether a motorcycle is still the fleet's. Whether it is on the road on a
+/// day is a dated period of its own (`MotorcycleStandDown`), never a status:
+/// a status has no date, and a past day was read with today's.
+enum MotorcycleStatus {
+  ACTIVE
+  SOLD
+}
+
+model Motorcycle {
+  id      String           @id @default(uuid(7)) @db.Uuid
+  fleetId String           @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet   Fleet            @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// The everyday designation used by the whole team: "moto 1" … "moto 6".
+  /// Unique within the fleet.
+  number  Int
+  make    String
+  model   String?
+  plate   String?
+  status  MotorcycleStatus @default(ACTIVE)
+
+  acquiredOn           DateTime  @db.Date
+  /// First day of actual operation. A motorcycle that has been bought is not
+  /// yet operable while its paperwork is pending — several weeks can pass — and
+  /// those days must not count as missed working days.
+  enteredServiceOn     DateTime? @db.Date
+  /// Left the fleet (resold, written off). Beyond this date it no longer counts
+  /// towards the target. Required once the status is SOLD, which a CHECK
+  /// enforces: a motorcycle sold on no particular day would go on being counted
+  /// as operable for ever, and every report would quietly ask it for takings.
+  leftServiceOn        DateTime? @db.Date
+  purchasePrice        Int
+  /// What it had already paid back of its launch before the books' first day.
+  /// A fleet opens its books owning motorcycles on the road for months, and
+  /// the books hold none of what those months earned: without this, a
+  /// motorcycle half paid off would read as owing its whole price. Zero for
+  /// one bought within the books. Never negative, which a CHECK enforces.
+  recoveredBeforeBooks Int       @default(0)
+  /// The capital partner who brought it — bought it with their own money, or
+  /// owned it before the books: its purchase price is then their contribution
+  /// in kind, posted nowhere since no money moved. Null when the fleet's own
+  /// money bought it.
+  contributedById      String?   @db.Uuid
+  contributedBy        User?     @relation("MotorcycleContributor", fields: [contributedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  notes     String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  assignments Assignment[]
+  revenues    Revenue[]
+  expenses    Expense[]
+  attachments Attachment[]
+  papers      MotorcyclePaper[]
+  logEntries  LogEntry[]
+
+  sales      MotorcycleSale[]
+  tasks      Task[]
+  /// What a day of it is worth, from a day: the daily target and the
+  /// maintenance share are dated, so a change never rewrites a closed period.
+  terms      MotorcycleTerms[]
+  standDowns MotorcycleStandDown[]
+
+  @@unique([fleetId, number])
+  @@unique([fleetId, id])
+  @@index([fleetId, status])
+  @@index([contributedById])
+  @@map("motorcycles")
+}
+
+/// A motorcycle's daily target and maintenance share, from a day.
+///
+/// The terms in force on a day are the latest starting on or before it (the
+/// first ones, for a day before them all). A revenue row still freezes the
+/// target it was recorded against; these say what an unrecorded day was
+/// asked for. Corrected in place with a reason, never deleted.
+model MotorcycleTerms {
+  id               String     @id @default(uuid(7)) @db.Uuid
+  fleetId          String     @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet            Fleet      @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  motorcycleId     String     @db.Uuid
+  motorcycle       Motorcycle @relation(fields: [fleetId, motorcycleId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  startsOn         DateTime   @db.Date
+  /// Revenue expected from a full working day, in minor units of the
+  /// operating currency. No default: what a day is worth depends entirely on
+  /// where the fleet runs, so the application supplies it from its terms.
+  dailyTarget      Int
+  /// Share of a full day set aside for maintenance; the remainder feeds cash.
+  /// Zero for an operation that keeps no separate fund.
+  maintenanceShare Int
+  createdAt        DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime   @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@unique([motorcycleId, startsOn])
+  @@map("motorcycle_terms")
+}
+
+/// A motorcycle off the road over a period: at the garage, waiting for its
+/// papers, after an accident.
+///
+/// Its last day is null while it is still off. Two live periods of one
+/// motorcycle never overlap (an EXCLUDE in the migration). Corrected in place
+/// with a reason on the trail, never deleted: one declared by mistake is
+/// voided, with its author and why.
+model MotorcycleStandDown {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  fleetId      String     @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet        Fleet      @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  motorcycleId String     @db.Uuid
+  motorcycle   Motorcycle @relation(fields: [fleetId, motorcycleId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  startsOn     DateTime   @db.Date
+  endsOn       DateTime?  @db.Date
+  /// REPAIR | MAINTENANCE | PAPERS | ACCIDENT | OTHER — `StandDownReason` in the
+  /// domain, checked in SQL.
+  reason       String
+  notes        String?
+
+  createdById String?  @db.Uuid
+  createdBy   User?    @relation("StandDownAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  voidedAt   DateTime? @db.Timestamptz(3)
+  voidedById String?   @db.Uuid
+  voidedBy   User?     @relation("StandDownVoider", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidReason String?
+
+  /// What was paid for it, and the task that follows it up.
+  expenses Expense[]
+  task     Task?
+
+  @@unique([id, motorcycleId])
+  @@unique([fleetId, id])
+  @@index([motorcycleId, startsOn])
+  @@map("motorcycle_stand_downs")
+}
+
+/// A dated document a motorcycle rides under: its insurance, its registration,
+/// its roadworthiness inspection, its road tax. Each is a row of its own so
+/// the fleet screen can say which motorcycle is riding on an expired paper.
+///
+/// Never deleted: a renewed insurance is a new row, and the one it replaces
+/// stays as the record of what covered the motorcycle until then. Corrected in
+/// place only with a reason, on `audit_events`.
+model MotorcyclePaper {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  fleetId      String     @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet        Fleet      @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  motorcycleId String     @db.Uuid
+  motorcycle   Motorcycle @relation(fields: [fleetId, motorcycleId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  /// INSURANCE | REGISTRATION | INSPECTION | ROAD_TAX | OTHER — checked in SQL.
+  /// Text rather than a Prisma enum: `PaperKind` lives in the domain, and a
+  /// kind is added with a migration and a catalogue key, not a schema enum.
+  kind         String
+  /// What an OTHER paper is. Required for OTHER, empty for the named kinds.
+  label        String?
+  issuedOn     DateTime?  @db.Date
+  /// The day the paper stops covering the motorcycle. Null for a paper with
+  /// no term, or one whose term is not yet known — which the screens flag.
+  expiresOn    DateTime?  @db.Date
+  /// Policy number, certificate number, receipt number.
+  reference    String?
+  notes        String?
+  createdAt    DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime   @default(now()) @updatedAt @db.Timestamptz(3)
+
+  /// The renewal task the worker opened for this paper, if any.
+  renewalTask Task?
+
+  /// Every read is a motorcycle's papers. No query filters on `expiresOn`: the
+  /// alerts read each owned motorcycle's papers and ask the domain, so an
+  /// index on it would be maintained on every write for nothing.
+  @@unique([fleetId, id])
+  @@index([motorcycleId, kind])
+  @@map("motorcycle_papers")
+}
+
+/// A dated document a driver rides under: their licence, their medical
+/// certificate, their professional permit. Each is a row of its own so the
+/// day's screen can say which driver is riding on an expired paper.
+///
+/// Never deleted: a renewed licence is a new row, and the one it replaces
+/// stays as the record of what covered them until then. A correction is an
+/// UPDATE in place with a reason.
+model DriverPaper {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  fleetId   String    @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet     Fleet     @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  driverId  String    @db.Uuid
+  driver    Driver    @relation(fields: [fleetId, driverId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  /// LICENCE | MEDICAL | PROFESSIONAL | OTHER — checked in SQL.
+  kind      String
+  /// What an OTHER paper is. Required for OTHER, empty for the named kinds.
+  label     String?
+  issuedOn  DateTime? @db.Date
+  /// The day the paper stops covering the driver. Null for a paper with no
+  /// term, or one whose term is not yet known — which the screens flag.
+  expiresOn DateTime? @db.Date
+  /// Licence number, certificate number.
+  reference String?
+  notes     String?
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
+
+  /// The renewal task the worker opened for this paper, if any.
+  renewalTask Task?
+
+  @@unique([fleetId, id])
+  @@index([driverId, kind])
+  @@map("driver_papers")
+}
+
+/// Whether a driver is still with the fleet. A suspension is a dated period of
+/// its own (`DriverSuspension`), from which "suspended" is derived.
+enum DriverStatus {
+  ACTIVE
+  LEFT
+}
+
+model Driver {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  fleetId      String       @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet        Fleet        @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  name         String
+  phone        String?
+  status       DriverStatus @default(ACTIVE)
+  joinedOn     DateTime     @db.Date
+  leftOn       DateTime?    @db.Date
+  notes        String?
+  /// Set when personal data is withdrawn. The row stays: the ledger still
+  /// needs to attribute past takings, but the name and phone do not.
+  anonymizedAt DateTime?    @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  assignments Assignment[]
+  revenues    Revenue[]
+  debts       Debt[]
+  attachments Attachment[]
+  papers      DriverPaper[]
+  tasks       Task[]
+  logEntries  LogEntry[]
+  suspensions DriverSuspension[]
+
+  @@unique([fleetId, id])
+  @@index([fleetId, status])
+  @@map("drivers")
+}
+
+/// A driver kept off duty over a period: their motorcycle has no driver on
+/// those days. Last day null while it runs; two live periods of one driver
+/// never overlap. Corrected in place with a reason, voided rather than deleted.
+model DriverSuspension {
+  id       String    @id @default(uuid(7)) @db.Uuid
+  fleetId  String    @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet    Fleet     @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  driverId String    @db.Uuid
+  driver   Driver    @relation(fields: [fleetId, driverId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  startsOn DateTime  @db.Date
+  endsOn   DateTime? @db.Date
+  notes    String?
+
+  createdById String?  @db.Uuid
+  createdBy   User?    @relation("SuspensionAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  voidedAt   DateTime? @db.Timestamptz(3)
+  voidedById String?   @db.Uuid
+  voidedBy   User?     @relation("SuspensionVoider", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidReason String?
+
+  @@index([driverId, startsOn])
+  @@map("driver_suspensions")
+}
+
+// -------------------------------------------------------------------- Logbook
+
+/// A dated note about what happened: an accident, a repair, a word with a
+/// driver, a paper renewed. The figures say how much; this says what.
+///
+/// Attached to a motorcycle, a driver, both, or neither (the fleet as a whole).
+/// Never deleted: a note is corrected by its author with a reason, and the
+/// audit trail keeps every earlier wording. `kind` is text with a CHECK
+/// (INCIDENT | MAINTENANCE | DRIVER | ADMIN | GENERAL) rather than a Prisma
+/// enum, like `ConnectionEvent.kind`: the domain declares the list once in
+/// `packages/domain/src/logbook.ts`, and the enum conformance suite covers only
+/// the business enums the schema declares.
+model LogEntry {
+  id      String   @id @default(uuid(7)) @db.Uuid
+  fleetId String   @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet   Fleet    @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// The operating day the note is about; never one still to come.
+  day     DateTime @db.Date
+  kind    String
+  /// What happened, in the manager's words. At most 2000 characters, never blank.
+  text    String
+
+  motorcycleId String?     @db.Uuid
+  motorcycle   Motorcycle? @relation(fields: [fleetId, motorcycleId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  driverId     String?     @db.Uuid
+  driver       Driver?     @relation(fields: [fleetId, driverId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  createdById String?  @db.Uuid
+  createdBy   User?    @relation("LogEntryAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  /// The report, the receipt, the paper: the photographs behind the note.
+  attachments Attachment[]
+
+  @@unique([fleetId, id])
+  @@index([fleetId, day])
+  @@index([motorcycleId, day])
+  @@index([driverId, day])
+  @@map("log_entries")
+}
+
+/// Which driver rode which motorcycle, and when.
+///
+/// Reassignments are frequent — a driver takes over another's motorcycle — so
+/// the history must be kept to attribute every past revenue correctly.
+model Assignment {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  fleetId      String     @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet        Fleet      @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  motorcycleId String     @db.Uuid
+  motorcycle   Motorcycle @relation(fields: [fleetId, motorcycleId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  driverId     String     @db.Uuid
+  driver       Driver     @relation(fields: [fleetId, driverId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  startsOn     DateTime   @db.Date
+  endsOn       DateTime?  @db.Date
+  notes        String?
+  createdAt    DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime   @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@index([motorcycleId, startsOn])
+  @@index([driverId, startsOn])
+  @@map("assignments")
+}
+
+// -------------------------------------------------------------------- Revenue
+
+enum RevenueType {
+  /// A full day, at or above the motorcycle's daily target.
+  FULL_DAY
+  HALF_DAY
+  /// Any other amount below the target.
+  PARTIAL
+  /// Nothing collected. The row exists to carry its reason.
+  NONE
+}
+
+/// Why a day fell short of its target.
+/// MAINTENANCE, PUBLIC_HOLIDAY and GRANTED_DAY are deliberate stand-downs and
+/// are excluded from the adjusted target.
+enum ShortfallReason {
+  RAIN
+  BREAKDOWN
+  MAINTENANCE
+  FUEL_SHORTAGE
+  DRIVER_ABSENT
+  NO_DRIVER
+  GRANTED_DAY
+  PUBLIC_HOLIDAY
+  INCIDENT
+  OTHER
+}
+
+model Revenue {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  fleetId      String     @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet        Fleet      @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Operating calendar day in the fleet's time zone, not the host's.
+  date         DateTime   @db.Date
+  motorcycleId String     @db.Uuid
+  motorcycle   Motorcycle @relation(fields: [fleetId, motorcycleId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  driverId String? @db.Uuid
+  driver   Driver? @relation(fields: [fleetId, driverId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  amount Int
+  type   RevenueType
+  reason ShortfallReason?
+
+  /// The motorcycle's daily target on the day it was recorded. A target raised
+  /// later must not turn an old full day into a shortfall nobody explained.
+  target Int
+
+  /// Split frozen at entry time, so history stays readable even if the
+  /// motorcycle's parameters change later.
+  cashShare        Int
+  maintenanceShare Int
+
+  note String?
+
+  /// The shortfall the driver still owes for this day, when the manager said
+  /// so. Null when the gap stayed the fleet's. One debt, this day's.
+  arrearsDebtId String? @unique @db.Uuid
+  arrearsDebt   Debt?   @relation("RevenueArrears", fields: [fleetId, arrearsDebtId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// A cost the driver paid out of these takings before handing the rest over.
+  /// One, this day's. Null when nothing was.
+  takingsCost Expense? @relation("TakingsCost")
+
+  /// Stable across void+successor corrections. Equals `id` at creation.
+  lineageId   String    @default(uuid(7)) @db.Uuid
+  /// The voided document this successor replaces, when it is a correction.
+  correctsId  String?   @db.Uuid
+  corrects    Revenue?  @relation("RevenueCorrection", fields: [fleetId, correctsId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  correctedBy Revenue[] @relation("RevenueCorrection")
+
+  clientMutationId String   @unique @db.Uuid
+  createdById      String?  @db.Uuid
+  createdBy        User?    @relation("RevenueAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  voidedAt   DateTime? @db.Timestamptz(3)
+  voidedById String?   @db.Uuid
+  voidedBy   User?     @relation("RevenueVoider", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidReason String?
+
+  ledgerEntries LedgerEntry[]
+  attachments   Attachment[]
+
+  // "At most one live revenue per motorcycle per day" and "one live document
+  // per lineage" are partial unique indexes in the baseline migration; Prisma
+  // cannot express the predicate.
+  @@unique([fleetId, id])
+  /// Prisma's one-to-one rule for the same-fleet key; `arrearsDebtId` alone stays unique.
+  @@unique([fleetId, arrearsDebtId])
+  @@index([fleetId, date])
+  /// `MAX(createdAt)` on the dashboard: the day index does not serve it.
+  @@index([fleetId, createdAt(sort: Desc)], map: "revenues_fleetId_createdAt_idx")
+  @@map("revenues")
+}
+
+// ------------------------------------------------------------------- Expenses
+
+enum ExpenseCategory {
+  ACQUISITION
+  REPAIR
+  PARTS
+  MAINTENANCE
+  /// Registration, plates, roadworthiness, road tax, trade licence.
+  ADMINISTRATIVE
+  INSURANCE
+  FUEL
+  /// Helmets, vests, rain gear, parking subscription.
+  EQUIPMENT
+  LABOUR
+  DRIVER_ADVANCE
+  /// Incident recovery and other one-off events.
+  EXCEPTIONAL
+  OTHER
+}
+
+enum Account {
+  CASH
+  MAINTENANCE_FUND
+}
+
+model Expense {
+  id       String          @id @default(uuid(7)) @db.Uuid
+  fleetId  String          @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet    Fleet           @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  date     DateTime        @db.Date
+  category ExpenseCategory
+  amount   Int
+  /// Null when the cost is owed (`debtId`): nothing left the drawer yet.
+  account  Account?
+
+  /// The supplier debt written with a cost on credit. Null when the cost was paid.
+  debtId String? @unique @db.Uuid
+  debt   Debt?   @relation("ExpenseCredit", fields: [fleetId, debtId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// Set when the driver paid this cost out of a day's takings, before handing
+  /// the rest over. The takings are that revenue; the expense is what never
+  /// reached the drawer. Null for a cost paid from an account on its own, or
+  /// owed.
+  settledWithRevenueId String?  @unique @db.Uuid
+  settledWithRevenue   Revenue? @relation("TakingsCost", fields: [fleetId, settledWithRevenueId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// Null means a general cost, not attributable to one motorcycle.
+  motorcycleId String?     @db.Uuid
+  motorcycle   Motorcycle? @relation(fields: [fleetId, motorcycleId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  description String
+  supplier    String?
+
+  /// The immobilisation this cost paid for — a repair, its parts, a service
+  /// — of the same motorcycle: the key names both, so an expense can only
+  /// point at its own motorcycle's stand-down. A fact, frozen with the rest.
+  standDownId String?              @db.Uuid
+  standDown   MotorcycleStandDown? @relation(fields: [standDownId, motorcycleId], references: [id, motorcycleId], onDelete: Restrict, onUpdate: Restrict)
+
+  /// Stable across void+successor corrections. Equals `id` at creation.
+  lineageId   String    @default(uuid(7)) @db.Uuid
+  correctsId  String?   @db.Uuid
+  corrects    Expense?  @relation("ExpenseCorrection", fields: [fleetId, correctsId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  correctedBy Expense[] @relation("ExpenseCorrection")
+
+  clientMutationId String   @unique @db.Uuid
+  createdById      String?  @db.Uuid
+  createdBy        User?    @relation("ExpenseAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  voidedAt   DateTime? @db.Timestamptz(3)
+  voidedById String?   @db.Uuid
+  voidedBy   User?     @relation("ExpenseVoider", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidReason String?
+
+  ledgerEntries LedgerEntry[]
+  attachments   Attachment[]
+
+  @@unique([fleetId, id])
+  /// Prisma's one-to-one rule for the same-fleet keys; each id alone stays unique.
+  @@unique([fleetId, debtId])
+  @@unique([fleetId, settledWithRevenueId])
+  @@index([fleetId, date])
+  /// `MAX(createdAt)` on the dashboard: the day index does not serve it.
+  @@index([fleetId, createdAt(sort: Desc)], map: "expenses_fleetId_createdAt_idx")
+  @@map("expenses")
+}
+
+// -------------------------------------------------------------- Contributions
+
+/// Capital sent in by a partner, in operating-currency minor units.
+///
+/// That figure is authoritative. When the money arrived in another currency,
+/// the debit is a separate observation (`ContributionTransfer`) so the two
+/// amounts never share a row and a historical rate cannot be inferred from
+/// columns that might later change.
+model Contribution {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  fleetId   String   @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet     Fleet    @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  date      DateTime @db.Date
+  partnerId String   @db.Uuid
+  partner   User     @relation(fields: [partnerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  amount    Int
+  /// Money transfer control number.
+  reference String?
+  purpose   String?
+
+  /// Stable across void+successor corrections. Equals `id` at creation.
+  lineageId   String         @default(uuid(7)) @db.Uuid
+  correctsId  String?        @db.Uuid
+  corrects    Contribution?  @relation("ContributionCorrection", fields: [fleetId, correctsId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  correctedBy Contribution[] @relation("ContributionCorrection")
+
+  clientMutationId String   @unique @db.Uuid
+  /// Who recorded it: the partner themselves, or the manager on their behalf.
+  createdById      String?  @db.Uuid
+  createdBy        User?    @relation("ContributionAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  voidedAt   DateTime? @db.Timestamptz(3)
+  voidedById String?   @db.Uuid
+  voidedBy   User?     @relation("ContributionVoider", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidReason String?
+
+  transfer      ContributionTransfer?
+  ledgerEntries LedgerEntry[]
+  attachments   Attachment[]
+
+  @@unique([fleetId, id])
+  @@index([fleetId, date])
+  @@index([partnerId])
+  @@map("contributions")
+}
+
+/// The foreign debit behind a contribution, when one exists.
+///
+/// One row per contribution: the currency, the amount and the fees as they
+/// were on the day, so a later change of peg does not rewrite history.
+model ContributionTransfer {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  fleetId        String       @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet          Fleet        @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  contributionId String       @unique @db.Uuid
+  contribution   Contribution @relation(fields: [fleetId, contributionId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  currencyCode      String
+  amount            Int
+  fees              Int    @default(0)
+  minorUnitExponent Int
+
+  /// Prisma's one-to-one rule for the same-fleet key; `contributionId` alone stays unique.
+  @@unique([fleetId, contributionId])
+  @@map("contribution_transfers")
+}
+
+// -------------------------------------------------------------- Debts & loans
+
+enum DebtType {
+  /// Balance owed on a motorcycle purchase, or on a cost recorded on credit.
+  SUPPLIER
+  /// Advance granted to a driver (licence, medical care).
+  DRIVER_LOAN
+  /// Money that arrived in an account and is owed back.
+  CASH_LOAN
+  /// Takings a driver did not hand over, and still owes. Nothing left the drawer.
+  DRIVER_ARREARS
+}
+
+model Debt {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  fleetId       String    @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet         Fleet     @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  type          DebtType
+  /// Who a supplier balance or a cash loan is owed to. Null on a driver
+  /// advance: the driver is named by `driverId`, so anonymising the driver
+  /// leaves no copy of the name.
+  counterparty  String?
+  driverId      String?   @db.Uuid
+  driver        Driver?   @relation(fields: [fleetId, driverId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  initialAmount Int
+  contractedOn  DateTime  @db.Date
+  dueOn         DateTime? @db.Date
+  description   String?
+
+  /// Stable across void+successor corrections. Equals `id` at creation.
+  lineageId   String  @default(uuid(7)) @db.Uuid
+  correctsId  String? @db.Uuid
+  corrects    Debt?   @relation("DebtCorrection", fields: [fleetId, correctsId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  correctedBy Debt[]  @relation("DebtCorrection")
+
+  /// Every open is a field write and replays like one, whichever type it is.
+  clientMutationId String  @unique @db.Uuid
+  createdById      String? @db.Uuid
+  createdBy        User?   @relation("DebtAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  voidedAt   DateTime? @db.Timestamptz(3)
+  voidedById String?   @db.Uuid
+  voidedBy   User?     @relation("DebtVoider", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidReason String?
+
+  /// An advance the driver will not bring back: no longer a receivable, and
+  /// no cash moves (it left at the loan). Set, with who and why, on an open
+  /// advance only; cleared by reverting it. What was written off is what was
+  /// still owed, read by the balance rule, and it cannot move afterwards: a
+  /// written-off advance takes no repayment and loses none.
+  writtenOffAt   DateTime? @db.Timestamptz(3)
+  writtenOffById String?   @db.Uuid
+  writtenOffBy   User?     @relation("DebtWriteOff", fields: [writtenOffById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  writeOffReason String?
+
+  repayments    Repayment[]
+  ledgerEntries LedgerEntry[]
+  /// The operating cost this supplier balance is the unpaid half of, if any.
+  expense       Expense?      @relation("ExpenseCredit")
+  /// The day's takings this shortfall was opened with, when it is one.
+  revenue       Revenue?      @relation("RevenueArrears")
+
+  @@unique([fleetId, id])
+  @@index([fleetId, type])
+  @@index([fleetId, dueOn])
+  @@map("debts")
+}
+
+model Repayment {
+  id      String   @id @default(uuid(7)) @db.Uuid
+  fleetId String   @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet   Fleet    @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  debtId  String   @db.Uuid
+  /// Restrict: a debt with repayments (and therefore ledger history) must not
+  /// disappear. Void the repayments; do not cascade-delete the trail.
+  debt    Debt     @relation(fields: [fleetId, debtId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  date    DateTime @db.Date
+  amount  Int
+  account Account  @default(CASH)
+  note    String?
+
+  /// Stable across void+successor corrections. Equals `id` at creation.
+  lineageId   String      @default(uuid(7)) @db.Uuid
+  correctsId  String?     @db.Uuid
+  corrects    Repayment?  @relation("RepaymentCorrection", fields: [fleetId, correctsId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  correctedBy Repayment[] @relation("RepaymentCorrection")
+
+  clientMutationId String   @unique @db.Uuid
+  createdById      String?  @db.Uuid
+  createdBy        User?    @relation("RepaymentAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  voidedAt   DateTime? @db.Timestamptz(3)
+  voidedById String?   @db.Uuid
+  voidedBy   User?     @relation("RepaymentVoider", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidReason String?
+
+  ledgerEntries LedgerEntry[]
+
+  @@unique([fleetId, id])
+  @@index([debtId])
+  @@map("repayments")
+}
+
+// --------------------------------------------------------------------- Ledger
+
+enum LedgerEntryKind {
+  REVENUE
+  EXPENSE
+  CONTRIBUTION
+  REPAYMENT
+  /// Cash leaving as an advance, or arriving as a cash loan.
+  LOAN
+  /// Movement between the two accounts.
+  TRANSFER
+  /// Manual correction, always justified.
+  ADJUSTMENT
+  REVERSAL
+  /// Money received for a motorcycle that left the fleet.
+  SALE
+  /// Money paid out to a partner from the operation's cash.
+  PAYOUT
+}
+
+/// Append-only ledger. An account balance is SUM(amount) over its entries.
+///
+/// No row is ever updated or deleted: a cancellation adds an opposite entry
+/// pointing back at the original. This is what makes balances reproducible and
+/// auditable at any past date.
+model LedgerEntry {
+  id         String          @id @default(uuid(7)) @db.Uuid
+  fleetId    String          @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet      Fleet           @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  account    Account
+  /// Signed: positive is money in, negative is money out.
+  amount     Int
+  date       DateTime        @db.Date
+  /// The day the movement is about, when it was posted on a later day because
+  /// that one had been closed. Null when it is posted on the day it is about.
+  occurredOn DateTime?       @db.Date
+  kind       LedgerEntryKind
+  /// Free-text note, used only where no source row can supply a label:
+  /// transfers between accounts and manual adjustments. Every other entry
+  /// derives its label from the row it points at, so no translated wording is
+  /// ever frozen into the database.
+  note       String?
+
+  /// Links entries belonging to one operation, such as both legs of a transfer.
+  groupId String? @db.Uuid
+
+  /// Restrict, like every foreign key in this schema: no parent row is ever
+  /// deleted (no grant, and a trigger for the owner), so a cascade or a
+  /// SET NULL would describe something that cannot happen. Void instead.
+  revenueId      String?         @db.Uuid
+  revenue        Revenue?        @relation(fields: [fleetId, revenueId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  expenseId      String?         @db.Uuid
+  expense        Expense?        @relation(fields: [fleetId, expenseId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  contributionId String?         @db.Uuid
+  contribution   Contribution?   @relation(fields: [fleetId, contributionId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  repaymentId    String?         @db.Uuid
+  repayment      Repayment?      @relation(fields: [fleetId, repaymentId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  /// LOAN disbursement (and its reversal). Distinct from repaymentId: collecting
+  /// an advance posts a REPAYMENT row; granting it posts against the debt itself.
+  debtId         String?         @db.Uuid
+  debt           Debt?           @relation(fields: [fleetId, debtId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  saleId         String?         @db.Uuid
+  sale           MotorcycleSale? @relation(fields: [fleetId, saleId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  payoutId       String?         @db.Uuid
+  payout         Payout?         @relation(fields: [fleetId, payoutId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  /// The count whose gap this adjustment is. A manual adjustment has none.
+  cashCountId    String?         @db.Uuid
+  cashCount      CashCount?      @relation(fields: [fleetId, cashCountId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  reversesId String?      @unique @db.Uuid
+  reverses   LedgerEntry? @relation("Reversal", fields: [fleetId, reversesId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  reversedBy LedgerEntry? @relation("Reversal")
+
+  /// Who wrote this line. The only record of authorship for a transfer, an
+  /// adjustment, or the void of either — none of them has a parent row. Null
+  /// on lines written before authorship was kept. Restrict: an account is never
+  /// deleted, only erased, and a journal line cannot lose its author afterwards.
+  createdById String? @db.Uuid
+  createdBy   User?   @relation("LedgerEntryAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([fleetId, id])
+  /// Prisma's one-to-one rule for the same-fleet key; `reversesId` alone stays unique.
+  @@unique([fleetId, reversesId])
+  @@index([fleetId, account, date])
+  @@index([fleetId, date(sort: Desc), createdAt(sort: Desc), id(sort: Desc)], map: "ledger_entries_journal_idx")
+  // One index per source column (revenueId … payoutId, groupId), partial on
+  // the lines that carry a value, lives in the baseline migration: Prisma
+  // cannot express the predicate.
+  @@map("ledger_entries")
+}
+
+// ---------------------------------------------------------------- Attachments
+
+/// A photograph or document backing up a record.
+///
+/// A repair invoice, a transfer receipt, a registration paper: proof that a
+/// figure corresponds to something that happened. The file itself lives in
+/// object storage; this row holds only what is needed to find it, show it and
+/// judge whether it is the right one.
+///
+/// Unlike the ledger, an attachment may be removed — it is evidence about an
+/// entry, not the entry itself.
+model Attachment {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  fleetId     String   @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet       Fleet    @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Bucket the object lives in. The key alone is not a locator.
+  bucket      String
+  /// Key in the object store. Dated and random; never the uploaded file name.
+  objectKey   String   @unique
+  /// The key the browser uploaded to. The object `objectKey` names is a copy
+  /// the server made under a key nobody was ever given an upload URL for; this
+  /// one is kept so a replayed confirmation can be told from a different one.
+  /// Null for attachments recorded before uploads were copied.
+  uploadKey   String?  @unique
+  contentType String
+  sizeBytes   Int
+  /// Operating calendar day the file documents, stored as a date so it can
+  /// be queried without parsing `objectKey`.
+  capturedOn  DateTime @db.Date
+  /// What the file was called on the device, kept only for display.
+  fileName    String?
+  caption     String?
+
+  /// Exactly one of these is set: an attachment always documents one thing.
+  expenseId      String?       @db.Uuid
+  expense        Expense?      @relation(fields: [fleetId, expenseId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  revenueId      String?       @db.Uuid
+  revenue        Revenue?      @relation(fields: [fleetId, revenueId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  contributionId String?       @db.Uuid
+  contribution   Contribution? @relation(fields: [fleetId, contributionId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  motorcycleId   String?       @db.Uuid
+  motorcycle     Motorcycle?   @relation(fields: [fleetId, motorcycleId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  driverId       String?       @db.Uuid
+  driver         Driver?       @relation(fields: [fleetId, driverId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  logEntryId     String?       @db.Uuid
+  logEntry       LogEntry?     @relation(fields: [fleetId, logEntryId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  uploadedById     String?  @db.Uuid
+  uploadedBy       User?    @relation(fields: [uploadedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  clientMutationId String   @unique @db.Uuid
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([expenseId])
+  @@index([revenueId])
+  @@index([contributionId])
+  @@index([motorcycleId])
+  @@index([driverId])
+  @@index([logEntryId])
+  /// `requestUpload` counts what one account attached in the last day before
+  /// it signs another ticket (the daily upload cap).
+  @@index([uploadedById, createdAt])
+  @@map("attachments")
+}
+
+/// A signed upload that has not yet been confirmed.
+///
+/// Confirmation consumes the row. Without it, any key that happens to exist
+/// in the bucket could be attached to a ledger record.
+model UploadTicket {
+  objectKey   String   @id
+  fleetId     String   @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet       Fleet    @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  contentType String
+  sizeBytes   Int
+  expiresAt   DateTime @db.Timestamptz(3)
+  createdById String?  @db.Uuid
+  createdBy   User?    @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  /// `requestUpload` counts one account's tickets, outstanding and of the last
+  /// day, before it signs another (the upload caps).
+  @@index([createdById, createdAt])
+  @@map("upload_tickets")
+}
+
+/// An object in storage that nothing references any more and must be deleted.
+///
+/// Written in the same transaction that drops the last reference to the object
+/// (an attachment row, an upload ticket), so the intent survives a store that
+/// is down at that moment. The deletion is attempted right after commit; the
+/// worker retries whatever is left, with backoff, and removes the row once the
+/// store confirms.
+model PendingObjectDeletion {
+  objectKey     String   @id
+  /// Bucket the object was recorded in; null means the configured bucket.
+  bucket        String?
+  /// ATTACHMENT_REMOVED | UPLOAD_EXPIRED | UPLOAD_REJECTED | UPLOAD_CONSUMED,
+  /// checked in SQL.
+  reason        String
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now()) @db.Timestamptz(3)
+  /// Error class name only.
+  lastError     String?
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([nextAttemptAt])
+  @@map("pending_object_deletions")
+}
+
+// ---------------------------------------------------------- Operating terms
+
+/// How a fleet works: one row per fleet.
+///
+/// The migration creates the table empty. The row is created from `OPERATION`
+/// in `@mtm/domain` by `upsertOperatingTerms` — the migrate image after
+/// provisioning, and the seed — never by SQL, so no fleet's terms are spelt
+/// in this package, and never rewritten by it. From then on the row is the
+/// source: Settings edits the zone, the currency (while no amount exists, a
+/// trigger holds it), the peg and the two defaults, each change on the trail.
+/// A report in SQL sees the same timezone, currency and defaults as the UI.
+model Operation {
+  /// The fleet these terms belong to: one row per fleet.
+  fleetId String @id @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet   Fleet  @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  timeZone                String
+  currencyCode            String
+  minorUnitExponent       Int
+  defaultDailyTarget      Int
+  defaultMaintenanceShare Int
+
+  /// Peg, when one exists. All three columns are set together, or none are.
+  foreignCurrencyCode      String?
+  foreignMinorUnitExponent Int?
+  /// Operating minor units per one major foreign unit, in millionths (`FixedRate.scaledRate`).
+  pegScaled                BigInt?
+
+  /// The first day of the business: no fact is dated before it, and every
+  /// calendar stops there. Never after the earliest fact recorded (a trigger
+  /// holds it, `earliest_recorded_fact()`).
+  activityStartsOn DateTime @db.Date
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@map("operations")
+}
+
+/// What a manager tunes (`FleetSettings` in `@mtm/domain`): one row per fleet,
+/// edited from Settings with a reason, each change on the trail. The migration wrote it with the figures the code held as literals,
+/// which are also the columns' defaults and `DEFAULT_FLEET_SETTINGS` (a test
+/// holds the three together). Nothing here is a rule of the books: these
+/// figures decide what is reminded, flagged and coloured, never what is
+/// recorded.
+model FleetSettings {
+  /// The fleet these figures belong to: one row per fleet.
+  fleetId String @id @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet   Fleet  @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// Reminder times, in minutes after the fleet's midnight: 19:00 is 1140.
+  missingRevenueRemindAt        Int       @default(1140)
+  overdueDebtsRemindAt          Int       @default(1155)
+  fleetAttentionRemindAt        Int       @default(450)
+  /// The first day the three times above apply. Before it the `earlier…`
+  /// times are in force: a change made during a day applies from the next.
+  /// All four set, or none.
+  remindersFrom                 DateTime? @db.Date
+  earlierMissingRevenueRemindAt Int?
+  earlierOverdueDebtsRemindAt   Int?
+  earlierFleetAttentionRemindAt Int?
+
+  paperWarningDays         Int      @default(30)
+  /// `PaperKind` values, each at most once.
+  expectedPaperKinds       String[] @default(["INSURANCE"])
+  /// `DriverPaperKind` values, each at most once.
+  expectedDriverPaperKinds String[] @default(["LICENCE"])
+  taskSoonDays             Int      @default(7)
+  debtSoonDays             Int      @default(7)
+  catchUpDays              Int      @default(21)
+  /// Days after its last one an immobilisation is still offered to a repair bill.
+  repairBillDays           Int      @default(30)
+
+  /// Percentages.
+  targetMetRate          Int @default(85)
+  completenessGoodFrom   Int @default(100)
+  completenessFairFrom   Int @default(95)
+  completenessPoorFrom   Int @default(80)
+  paybackHorizonWeeks    Int @default(156)
+  confirmTakingsFromRate Int @default(200)
+
+  defaultLocale  String @default("fr")
+  locale         Locale @relation(fields: [defaultLocale], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  /// The display name of outgoing mail; the address is the deployment's (`SMTP_FROM`).
+  mailSenderName String @default("MyTaxiManager")
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@map("fleet_settings")
+}
+
+/// The fleet's week, from a day: what each weekday is.
+///
+/// `DUE`: the driver owes the day's takings. `DRIVER`: the motorcycle runs
+/// and the driver keeps them. `REST`: it does not run. The week in force on a
+/// day is the latest starting on or before it (the first, for a day before
+/// them all). A new database gets its first week from `OPERATION` through
+/// provisioning; after that, only the screens change it. Corrected in place
+/// with a reason, never deleted.
+model WorkingWeek {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  fleetId   String   @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet     Fleet    @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  startsOn  DateTime @db.Date
+  /// DUE | DRIVER | REST each, checked in SQL: `DayKind` in the domain.
+  monday    String
+  tuesday   String
+  wednesday String
+  thursday  String
+  friday    String
+  saturday  String
+  sunday    String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@unique([fleetId, startsOn])
+  @@map("working_weeks")
+}
+
+// ---------------------------------------------------------------- Audit trail
+
+/// Append-only record of everything the ledger does not already historise:
+/// master data updated in place (fleet, people, debts, accounts, operating
+/// terms), evidence that was removed, and credential or session changes.
+/// Money is covered by `LedgerEntry`, whose facts cannot move once written.
+///
+/// Snapshots are JSON because the entities differ. The alternative — one history
+/// table per entity — would repeat the same append-only machinery seven times
+/// for no query benefit: a fiche's trail filters by entityType + entityId, and
+/// the manager's activity journal reads by time across fiches.
+///
+/// A secret is never written here: a password, a code, a hash. A name in a
+/// snapshot is a derived fact (`hadName`), because the row outlives erasure.
+/// The address and the device are the exception that erasure may clear; every
+/// other column, and the row itself, stays. `AUDITED_COLUMNS` in
+/// `@mtm/services` records what a snapshot keeps, and a test holds it against
+/// this schema.
+model AuditEvent {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  occurredAt DateTime @default(now()) @db.Timestamptz(3)
+  /// Who made the change, when known. Null for seed scripts, maintenance, and
+  /// a sign-in that named no account.
+  actorId    String?  @db.Uuid
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// The fleet in view when the act happened, null when there was none. Never updated.
+  fleetId    String?  @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet      Fleet?   @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// The role they held. Copied from the actor's membership of `fleetId` by the
+  /// database as the row is written, unless the writer names it
+  /// (`copy_actor_role`); a later change of role does not rewrite it. Null with
+  /// no actor or no fleet.
+  actorRole  String?
+  /// CREATE | UPDATE | DELETE | VOID | CORRECT | REVERT | ANONYMIZE | VIEW | …
+  /// A CHECK (`audit_events_action_known`) holds it to the domain's `AuditAction`.
+  action     String
+  entityType String
+  entityId   String
+  /// Trusted client address (`X-Forwarded-For` via TRUSTED_PROXY_HOPS).
+  /// Cleared when that person's data is erased; the act stays.
+  ipAddress  String?
+  /// The browser, bounded the same way as a connection. Cleared with the address.
+  userAgent  String?
+  /// Why the change was made. A CHECK requires it on VOID / CORRECT / REVERT;
+  /// the services require it on a person's UPDATE of a fiche as well.
+  reason     String?
+  /// Groups void+successor money corrections, and UPDATE events of one fiche.
+  /// A CHECK requires it on VOID / CORRECT / REVERT. Text like `entityId`:
+  /// money lineages are UUIDs; the operation row is not.
+  lineageId  String?
+  before     Json?
+  after      Json?
+
+  @@index([entityType, entityId])
+  @@index([entityType, lineageId])
+  /// `listActivity`: a fleet's newest acts across fiches.
+  @@index([fleetId, occurredAt(sort: Desc), id(sort: Desc)])
+  /// `listActivity` narrowed to one person as actor.
+  @@index([actorId, occurredAt(sort: Desc), id(sort: Desc)])
+  @@map("audit_events")
+}
+
+/// A period whose books are closed: nothing may be posted on or before
+/// `closedThrough` again. Append-only; each closing reaches later than the last.
+model PeriodClosing {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  fleetId       String   @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet         Fleet    @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  closedThrough DateTime @db.Date
+  note          String?
+  closedById    String?  @db.Uuid
+  closedBy      User?    @relation("PeriodCloser", fields: [closedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  closedAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([fleetId, closedThrough])
+  @@map("period_closings")
+}
+
+/// Money received for a motorcycle that left the fleet.
+///
+/// Capital coming back, not takings: it lands in an account through a `SALE`
+/// ledger line, counts towards the motorcycle's recovery, and never towards the
+/// operating result. At most one live sale per motorcycle.
+model MotorcycleSale {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  fleetId      String     @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet        Fleet      @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  motorcycleId String     @db.Uuid
+  motorcycle   Motorcycle @relation(fields: [fleetId, motorcycleId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  date         DateTime   @db.Date
+  amount       Int
+  account      Account    @default(CASH)
+  note         String?
+
+  /// Stable across void+successor corrections. Equals `id` at creation.
+  lineageId   String           @default(uuid(7)) @db.Uuid
+  correctsId  String?          @db.Uuid
+  corrects    MotorcycleSale?  @relation("SaleCorrection", fields: [fleetId, correctsId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  correctedBy MotorcycleSale[] @relation("SaleCorrection")
+
+  clientMutationId String   @unique @db.Uuid
+  createdById      String?  @db.Uuid
+  createdBy        User?    @relation("SaleAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  voidedAt   DateTime? @db.Timestamptz(3)
+  voidedById String?   @db.Uuid
+  voidedBy   User?     @relation("SaleVoider", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidReason String?
+
+  ledgerEntries LedgerEntry[]
+
+  @@unique([fleetId, id])
+  @@index([motorcycleId])
+  @@index([fleetId, date])
+  @@map("motorcycle_sales")
+}
+
+/// Money paid out to a partner: a distribution of what the fleet earned, or
+/// capital handed back.
+///
+/// Leaves an account through a `PAYOUT` ledger line. The capital screen reads
+/// it beside contributions, so a partner's return counts what they were paid.
+model Payout {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  fleetId   String   @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet     Fleet    @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  date      DateTime @db.Date
+  partnerId String   @db.Uuid
+  partner   User     @relation("PayoutPartner", fields: [partnerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  amount    Int
+  account   Account  @default(CASH)
+  /// Money transfer control number.
+  reference String?
+  note      String?
+
+  /// Stable across void+successor corrections. Equals `id` at creation.
+  lineageId   String   @default(uuid(7)) @db.Uuid
+  correctsId  String?  @db.Uuid
+  corrects    Payout?  @relation("PayoutCorrection", fields: [fleetId, correctsId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  correctedBy Payout[] @relation("PayoutCorrection")
+
+  clientMutationId String   @unique @db.Uuid
+  createdById      String?  @db.Uuid
+  createdBy        User?    @relation("PayoutAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  voidedAt   DateTime? @db.Timestamptz(3)
+  voidedById String?   @db.Uuid
+  voidedBy   User?     @relation("PayoutVoider", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidReason String?
+
+  ledgerEntries LedgerEntry[]
+
+  @@unique([fleetId, id])
+  @@index([fleetId, date])
+  @@index([partnerId])
+  @@map("payouts")
+}
+
+/// A count of one account on one day: what was in the drawer, what the books
+/// said through that day, and the gap between them.
+///
+/// The gap is an adjustment posted with the count — or nothing, when the
+/// drawer matches — so the books come to what was counted. The balance is
+/// never stored as a running total; `bookBalance` is the sum frozen at the
+/// count, before the count's own adjustment. Corrected by voiding and writing
+/// a successor, like every other money document.
+model CashCount {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  fleetId       String   @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet         Fleet    @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  date          DateTime @db.Date
+  account       Account
+  /// What was counted, in minor units. Zero is an empty drawer.
+  countedAmount Int
+  /// The account's balance through `date`, before this count's adjustment.
+  bookBalance   Int
+  /// `countedAmount - bookBalance`. Positive: the drawer held more than the books.
+  variance      Int
+  /// Why the drawer and the books disagree. Required when they do.
+  note          String?
+
+  /// Stable across void+successor corrections. Equals `id` at creation.
+  lineageId   String      @default(uuid(7)) @db.Uuid
+  correctsId  String?     @db.Uuid
+  corrects    CashCount?  @relation("CashCountCorrection", fields: [fleetId, correctsId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  correctedBy CashCount[] @relation("CashCountCorrection")
+
+  clientMutationId String   @unique @db.Uuid
+  createdById      String?  @db.Uuid
+  createdBy        User?    @relation("CashCountAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  voidedAt   DateTime? @db.Timestamptz(3)
+  voidedById String?   @db.Uuid
+  voidedBy   User?     @relation("CashCountVoider", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidReason String?
+
+  ledgerEntries LedgerEntry[]
+
+  @@unique([fleetId, id])
+  @@index([fleetId, date])
+  @@map("cash_counts")
+}
+
+// ---------------------------------------------------------------------- Tasks
+
+/// Something to be done for the fleet: a monthly service, a word with a
+/// driver, a brake repair. Not a money document — it moves nothing — and not a
+/// dated fact either: its due date is a plan, and may be in the future.
+///
+/// Attached to a motorcycle, a driver, both ("talk to the driver of moto 3")
+/// or neither. A recurring task done spawns the next occurrence, linked back
+/// through `previousId`, so the chain can be read either way.
+///
+/// Nothing is deleted: a task made by mistake is marked done. Its state and
+/// its recurrence are text columns held to their vocabulary by a CHECK rather
+/// than a Prisma enum, as the connection kinds are: they are a to-do list's
+/// words, not the fleet's.
+model Task {
+  id      String  @id @default(uuid(7)) @db.Uuid
+  fleetId String  @default(dbgenerated("current_fleet()")) @db.Uuid
+  fleet   Fleet   @relation(fields: [fleetId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  title   String
+  notes   String?
+
+  motorcycleId String?     @db.Uuid
+  motorcycle   Motorcycle? @relation(fields: [fleetId, motorcycleId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  driverId     String?     @db.Uuid
+  driver       Driver?     @relation(fields: [fleetId, driverId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// When it is due. May be ahead of the fleet's calendar: a plan, not a fact.
+  dueOn      DateTime? @db.Date
+  /// NONE | WEEKLY | MONTHLY | QUARTERLY | YEARLY — `TaskRecurrence` in the domain.
+  recurrence String    @default("NONE")
+  /// OPEN | DONE — `TaskStatus` in the domain. DONE if and only if
+  /// `completedAt` is set, which a CHECK enforces.
+  status     String    @default("OPEN")
+
+  completedAt   DateTime? @db.Timestamptz(3)
+  completedById String?   @db.Uuid
+  completedBy   User?     @relation("TaskCompleter", fields: [completedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// The recurring task this one is the next occurrence of.
+  previousId String? @db.Uuid
+  previous   Task?   @relation("TaskOccurrence", fields: [fleetId, previousId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+  next       Task[]  @relation("TaskOccurrence")
+
+  /// The paper this task renews: set by the worker when a motorcycle's
+  /// insurance enters its warning window, once per paper (the unique index is
+  /// what makes a second run find it), and never changed afterwards.
+  paperId String?          @unique @db.Uuid
+  paper   MotorcyclePaper? @relation(fields: [fleetId, paperId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// The driver paper this task renews: set by the worker when a licence
+  /// enters its warning window, once per paper.
+  driverPaperId String?      @unique @db.Uuid
+  driverPaper   DriverPaper? @relation(fields: [fleetId, driverPaperId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// The immobilisation this task follows up — "repair motorcycle 3" —
+  /// opened with it when the manager left the box ticked, once per
+  /// immobilisation, and never changed afterwards. Returning the motorcycle
+  /// to service offers to mark it done.
+  standDownId String?              @unique @db.Uuid
+  standDown   MotorcycleStandDown? @relation(fields: [fleetId, standDownId], references: [fleetId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// Opened by the application rather than a person — "created
+  /// automatically" on the screens. Such a task names no author.
+  automatic   Boolean  @default(false)
+  createdById String?  @db.Uuid
+  createdBy   User?    @relation("TaskAuthor", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@unique([fleetId, id])
+  /// Prisma's one-to-one rule for the same-fleet keys; each id alone stays unique.
+  @@unique([fleetId, paperId])
+  @@unique([fleetId, driverPaperId])
+  @@unique([fleetId, standDownId])
+  @@index([fleetId, status, dueOn])
+  @@index([motorcycleId])
+  @@index([driverId])
+  @@map("tasks")
+}

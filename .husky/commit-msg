@@ -1,0 +1,22 @@
+# No commit message carries an assistant's attribution. Some editors and
+# agents add one on `git commit`, so strip it before commitlint reads the
+# message rather than discovering it in the history later.
+python3 - "$1" <<'PY'
+import re
+import sys
+
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+for pattern in (
+    r"^Co-Authored-By:.*(?:\n|$)",
+    r"^Made-with:.*(?:\n|$)",
+    r"^Made with \[.*(?:\n|$)",
+    r"^(?:\N{ROBOT FACE} )?Generated with .*(?:\n|$)",
+    r"^[A-Za-z][A-Za-z-]*-Session:.*(?:\n|$)",
+):
+    text = re.sub(pattern, "", text, flags=re.IGNORECASE | re.MULTILINE)
+text = re.sub(r"\n{3,}", "\n\n", text)
+open(path, "w", encoding="utf-8").write(text.rstrip() + "\n")
+PY
+
+pnpm exec commitlint --edit "$1"

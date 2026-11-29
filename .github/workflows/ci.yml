@@ -1,0 +1,151 @@
+# The same gate a developer runs, on the same services:
+#
+#   check   `pnpm check` — static checks, then every Vitest suite with coverage
+#   build   the production build and the standalone bundle
+#   e2e     Playwright on that bundle, sharded
+#
+# Postgres and the object store come from docker-compose.dev.yml, set up the
+# way the README tells a developer to (`cp .env.example .env`, then
+# `pnpm db:test:setup`). CI exercises that path on every run instead of
+# keeping a second description of it.
+#
+# The images and the backup drill are images.yml: they run when what they
+# build changes, and weekly.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # A two-vCPU runner does not start every workspace's `tsc` at once
+  # (pnpm-workspace.yaml, `workspaceConcurrency`).
+  pnpm_config_workspace_concurrency: 4
+
+jobs:
+  lint-infra:
+    name: ShellCheck and actionlint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - run: git ls-files -z '*.sh' | xargs -0 shellcheck -S warning
+      - run: actionlint
+
+  check:
+    name: pnpm check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # No job pushes: no token is left in .git/config for an install script.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Cache TypeScript incremental data
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: "**/*.tsbuildinfo"
+          key: tsbuildinfo-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/tsconfig/*.json') }}
+          restore-keys: tsbuildinfo-${{ runner.os }}-
+      - name: Start Postgres and create the test database
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.dev.yml up -d --wait db
+          pnpm db:test:setup
+      - run: pnpm check
+
+  build:
+    name: Production build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # The build connects to nothing; a URL has to be set for the config to load.
+      DATABASE_URL: postgresql://user:password@localhost:5432/placeholder?schema=public
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Cache Next.js build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/web/.next/cache
+          key: nextjs-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: nextjs-${{ runner.os }}-
+      - run: pnpm run build
+      # A tarball: the uploader skips `.next/` as hidden and turns the
+      # standalone tree's symlinks into copies, and either fault yields a
+      # server that cannot start.
+      - name: Pack the standalone bundle
+        run: |
+          sh scripts/assemble-standalone.sh
+          tar -czf apps/web/standalone.tgz -C apps/web/.next standalone
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-standalone
+          path: apps/web/standalone.tgz
+          retention-days: 1
+          if-no-files-found: error
+
+  e2e:
+    name: End-to-end tests (${{ matrix.shard }}/3)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      PLAYWRIGHT_SKIP_BUILD: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          # `playwright install` replaces a browser that no longer matches.
+          restore-keys: playwright-${{ runner.os }}-
+      - name: Start Postgres and the object store, install the browser
+        run: |
+          cp .env.example .env
+          pnpm e2e:install &
+          browser=$!
+          docker compose -f docker-compose.dev.yml up -d --wait
+          pnpm db:generate
+          pnpm db:test:setup
+          pnpm storage:setup
+          wait "$browser"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-standalone
+          path: apps/web
+      - name: Unpack the standalone bundle
+        run: |
+          mkdir -p apps/web/.next
+          tar -xzf apps/web/standalone.tgz -C apps/web/.next
+      - run: pnpm e2e --shard=${{ matrix.shard }}/3
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-${{ matrix.shard }}
+          path: apps/web/playwright-report/
+          retention-days: 7

@@ -1,0 +1,17 @@
+{
+  "extends": "@mtm/tsconfig/nextjs.json",
+  "compilerOptions": {
+    "paths": { "@/*": ["./src/*"] }
+  },
+  // `.next` is excluded, which also took out the route validator `next
+  // typegen` writes: named in `files`, which `exclude` does not reach, it is
+  // checked — a page with a wrong `params` shape or a route handler with an
+  // invalid export no longer compiles. The gate writes it first.
+  "files": [".next/types/validator.ts"],
+  "include": ["next-env.d.ts", "global.d.ts", "**/*.ts", "**/*.tsx"],
+  // vitest.config.ts is tool configuration, not application source: it reads
+  // the workspace's `vitest.shared.mjs`, and no other workspace type-checks its
+  // own either (their `include` is `src/**`). The linter already treats it the
+  // same way — see the type-aware override's `excludeFiles` in oxlint.config.ts.
+  "exclude": ["node_modules", ".next", "vitest.config.ts"]
+}

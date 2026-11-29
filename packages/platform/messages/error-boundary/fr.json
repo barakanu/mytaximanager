@@ -1,0 +1,7 @@
+{
+  "title": "Une erreur s’est produite",
+  "INTERNAL": "Une erreur inattendue s’est produite. Réessayez.",
+  "retry": "Réessayer",
+  "backHome": "Revenir à l’accueil",
+  "reference": "Référence : {digest}"
+}

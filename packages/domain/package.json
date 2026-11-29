@@ -1,0 +1,38 @@
+{
+  "name": "@mtm/domain",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "description": "Business rules and pure offline-queue decisions. No I/O, no database and no framework.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./attachments": "./src/attachments.ts",
+    "./business-day": "./src/calendar/business-day.ts",
+    "./errors": "./src/errors.ts",
+    "./sync": "./src/sync.ts",
+    "./testing": "./src/test/photographs.ts",
+    "./validation": "./src/validation/index.ts",
+    "./offline/outcome": "./src/offline/outcome.ts",
+    "./offline/backoff": "./src/offline/backoff.ts",
+    "./offline/describe": "./src/offline/describe.ts",
+    "./offline/drain-request": "./src/offline/drain-request.ts",
+    "./offline/owner": "./src/offline/owner.ts",
+    "./offline/queued-notice": "./src/offline/queued-notice.ts",
+    "./offline/connectivity": "./src/offline/connectivity.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@mtm/tsconfig": "workspace:*",
+    "@vitest/coverage-v8": "catalog:",
+    "fast-check": "4.10.2",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

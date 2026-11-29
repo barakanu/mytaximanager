@@ -1,0 +1,61 @@
+# What never belongs in a build context.
+#
+# Docker matches a bare name at the root only, and a workspace has one of most
+# of these per package — hence the `**/` twin on anything that repeats. A host
+# `node_modules` copied in would replace an install made for the image's own
+# platform and architecture.
+node_modules
+**/node_modules
+
+# Build output. Every image rebuilds what it needs from source.
+.next
+**/.next
+dist
+**/dist
+**/*.tsbuildinfo
+packages/database/src/generated
+
+# Test and coverage artefacts, and the tests themselves. None of the four
+# images runs a test, and every one of these entered the `build` stage through
+# `COPY . .`: editing a test invalidated the most expensive layer in the file.
+coverage
+**/coverage
+coverage-services
+test-results
+**/test-results
+playwright-report
+**/playwright-report
+**/*.test.ts
+**/*.test.tsx
+**/*.test.mjs
+**/tests
+apps/web/src/test
+# The end-to-end suite, and the config that imports its fixtures: `next build`
+# type-checks everything the tsconfig includes, so the two leave together.
+apps/web/e2e
+apps/web/playwright.config.ts
+
+# History, secrets, local data and prose. Local agent state too: a worktree
+# beside this checkout can carry its own secrets, so the secret patterns take
+# the same `**/` twin as the build artefacts above.
+.git
+.github
+.husky
+.vscode
+data
+backups
+.env
+**/.env
+.env.*
+**/.env.*
+!.env.example
+backup.env
+**/backup.env
+*.age
+**/*.age
+age-identity*.txt
+**/age-identity*.txt
+*.md
+**/*.md
+# No image is built from the documentation.
+docs

@@ -1,0 +1,15 @@
+* text=auto eol=lf
+# Golden exports are compared byte for byte, CRLF row endings included.
+packages/services/tests/reporting/golden/*.csv -text
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.woff binary
+*.woff2 binary
+*.opus binary
+*.mp4 binary
+*.zip binary
+pnpm-lock.yaml linguist-generated=true
+src/generated/** linguist-generated=true

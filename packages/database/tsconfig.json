@@ -1,0 +1,5 @@
+{
+  "extends": "@mtm/tsconfig/library.json",
+  "include": ["src/**/*.ts", "prisma/**/*.ts", "scripts/**/*.ts"],
+  "exclude": ["node_modules", "src/generated"]
+}

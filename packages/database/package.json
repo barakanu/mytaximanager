@@ -1,0 +1,48 @@
+{
+  "name": "@mtm/database",
+  "private": true,
+  "type": "module",
+  "description": "Prisma schema, migrations, the generated client and the owner's tools. The application reaches it through @mtm/services.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./owner": "./src/owner/index.ts"
+  },
+  "scripts": {
+    "generate": "prisma generate",
+    "migrate": "prisma migrate dev && pnpm run provision",
+    "migrate:deploy": "prisma migrate deploy && pnpm run provision",
+    "reset": "prisma migrate reset --force && pnpm run provision && pnpm run seed",
+    "studio": "prisma studio",
+    "seed": "tsx prisma/seed.ts",
+    "truncate": "tsx scripts/truncate-operational-data.ts",
+    "reset-fixture": "tsx scripts/reset-fixture.ts",
+    "reset-password": "tsx scripts/reset-password.ts",
+    "platform-operator": "tsx scripts/platform-operator.ts",
+    "bootstrap-manager": "tsx scripts/bootstrap-manager.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "provision": "tsx scripts/provision.ts",
+    "test-db:setup": "tsx scripts/setup-test-db.ts",
+    "build:provision": "node ./scripts/build-provision.mjs"
+  },
+  "dependencies": {
+    "@mtm/domain": "workspace:*",
+    "@mtm/platform": "workspace:*",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@mtm/tsconfig": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/pg": "8.23.1",
+    "@vitest/coverage-v8": "catalog:",
+    "dotenv": "catalog:",
+    "esbuild": "catalog:",
+    "prisma": "7.10.1",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

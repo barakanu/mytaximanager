@@ -1,0 +1,7 @@
+﻿date,motorcycle,driver,amount_minor_units,amount,currency,type,target_minor_units,shortfall_reason,cash_share_minor_units,maintenance_share_minor_units,note,voided_on,void_reason,recorded_by,recorded_at,revenue_id
+2026-06-01,1,Test driver,4000,4000,XAF,PARTIAL,6000,RAIN,4000,0,,,,Test manager,2026-06-02T07:31:00.000Z,00000004-0000-7000-8000-000000000002
+2026-06-01,1,Test driver,6000,6000,XAF,FULL_DAY,6000,,5000,1000,,2026-06-02,counted twice,Test manager,2026-06-01T17:00:00.000Z,00000004-0000-7000-8000-000000000003
+2026-06-01,2,Second driver,6000,6000,XAF,FULL_DAY,6000,,5000,1000,,,,Test manager,2026-06-01T18:00:00.000Z,00000004-0000-7000-8000-000000000001
+2026-06-02,3,,0,0,XAF,NONE,6000,BREAKDOWN,0,0,"Rear tyre, ""flat""
+back tomorrow",,,Test manager,2026-06-02T19:00:00.000Z,00000004-0000-7000-8000-000000000004
+2026-06-03,1,,3000,3000,XAF,HALF_DAY,6000,DRIVER_ABSENT,3000,0,,,,,2026-06-03T18:00:00.000Z,00000004-0000-7000-8000-000000000005

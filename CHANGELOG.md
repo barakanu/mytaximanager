@@ -31,6 +31,10 @@ version headings below remain as a product history.
 - Starting an authenticator-app enrollment can be cancelled before a code is entered.
 - Profile and Alerts each say which language setting is which.
 
+### Security
+
+- lodash is pinned to 4.18.1 in the workspace and the migration image, past GHSA-r5fr-rjxr-66jc and GHSA-xxjr-mmjv-4gpg; it arrives only through Prisma Studio's charts, which nothing here opens.
+
 ## [0.13.0] - 2026-10-17
 
 ### Added

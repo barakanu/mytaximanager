@@ -85,9 +85,31 @@ function compact(value: string): string {
   return fold(value).replace(/[^a-z0-9]/g, "");
 }
 
+/**
+ * `value` without the ASCII digits at either end.
+ *
+ * A walk, not `/^\d+|\d+$/g`: a backtracking engine retries `\d+$` from every
+ * digit of a run that does not reach the end, which is quadratic
+ * (js/polynomial-redos). V8 runs it in linear time today, but that is an
+ * optimisation of one engine, not a property of the pattern — and the string
+ * is whatever was typed into a password field: a schema's `.max()` does not
+ * stop its `.refine()` from running.
+ */
+function trimDigits(value: string): string {
+  const isDigit = (index: number) => {
+    const code = value.charCodeAt(index);
+    return code >= 48 && code <= 57;
+  };
+  let start = 0;
+  let end = value.length;
+  while (start < end && isDigit(start)) start += 1;
+  while (end > start && isDigit(end - 1)) end -= 1;
+  return value.slice(start, end);
+}
+
 /** The password, the same without digits at either end, and its letters alone. */
 function cores(value: string): readonly string[] {
-  return [value, value.replace(/^\d+|\d+$/g, ""), value.replace(/\d/g, "")];
+  return [value, trimDigits(value), value.replace(/\d/g, "")];
 }
 
 function listed(value: string): boolean {

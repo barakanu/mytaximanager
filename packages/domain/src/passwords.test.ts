@@ -19,6 +19,14 @@ describe("passwordIsGuessable", () => {
     expect(passwordIsGuessable("mytaximanager")).toBe(true);
   });
 
+  it("finds the word behind any run of digits at either end", () => {
+    expect(passwordIsGuessable("2024azerty2024")).toBe(true);
+    expect(passwordIsGuessable(`${"9".repeat(190)}azerty`)).toBe(true);
+    expect(passwordIsGuessable(`azerty${"1".repeat(190)}`)).toBe(true);
+    // Digits inside the word are not at an end: the letters alone still match.
+    expect(passwordIsGuessable("aze12rty")).toBe(true);
+  });
+
   it("refuses a keyboard walk and its reverse, and a character held down", () => {
     expect(passwordIsGuessable("azertyuiop")).toBe(true);
     expect(passwordIsGuessable("poiuytreza")).toBe(true);

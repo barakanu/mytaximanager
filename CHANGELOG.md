@@ -34,6 +34,7 @@ version headings below remain as a product history.
 ### Security
 
 - lodash is pinned to 4.18.1 in the workspace and the migration image, past GHSA-r5fr-rjxr-66jc and GHSA-xxjr-mmjv-4gpg; it arrives only through Prisma Studio's charts, which nothing here opens.
+- The check that refuses a guessable password trims the digits at either end of what was typed in linear time, whatever the length, instead of with a pattern a backtracking engine runs in quadratic time.
 
 ## [0.13.0] - 2026-10-17
 

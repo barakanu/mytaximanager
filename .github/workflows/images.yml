@@ -1,0 +1,145 @@
+# The four production images, a vulnerability scan, and the backup and
+# restore drill — when something they are built from changes, and weekly for
+# what changed underneath them (base images, advisories). The release builds
+# and scans the images again, from the tagged commit, before publishing.
+name: Images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker/**
+      - docker-compose.yml
+      - apps/worker/docker/**
+      - packages/database/docker/**
+      - packages/database/prisma/**
+      - pnpm-lock.yaml
+      - scripts/backup-drill.sh
+      - scripts/build-images.sh
+      - scripts/third-party-licenses.mjs
+      - LICENSE
+      - THIRD_PARTY_NOTICES.md
+      - .github/workflows/images.yml
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker/**
+      - docker-compose.yml
+      - apps/worker/docker/**
+      - packages/database/docker/**
+      - packages/database/prisma/**
+      - pnpm-lock.yaml
+      - scripts/backup-drill.sh
+      - scripts/build-images.sh
+      - scripts/third-party-licenses.mjs
+      - LICENSE
+      - THIRD_PARTY_NOTICES.md
+      - .github/workflows/images.yml
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    name: Images, scan and backup drill
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # The drill's compose project. `scripts/backup-drill.sh` refuses a name
+      # that does not mark it disposable, and finds the two images below by it.
+      MTM_VERIFY_PROJECT: mtm_drill_e2e
+    steps:
+      # No job pushes: no token is left in .git/config for an install script.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The pinned Node, for the drill's own guard; nothing is installed.
+      - uses: ./.github/actions/setup
+        with:
+          install: "false"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # `runner` builds the shared stages and writes them to the cache; the
+      # three that follow reuse them from the same builder.
+      - name: Web app image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: runner
+          push: false
+          build-args: |
+            MTM_GIT_SHA=${{ github.sha }}
+            GITHUB_SERVER_URL=${{ github.server_url }}
+            GITHUB_REPOSITORY=${{ github.repository }}
+          cache-from: type=gha,scope=docker
+          cache-to: type=gha,mode=max,scope=docker
+
+      - name: Worker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: worker
+          push: false
+          build-args: |
+            MTM_GIT_SHA=${{ github.sha }}
+            GITHUB_SERVER_URL=${{ github.server_url }}
+            GITHUB_REPOSITORY=${{ github.repository }}
+          cache-from: type=gha,scope=docker
+
+      # Loaded under the names the drill's compose override runs.
+      - name: Migration image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: migrate
+          load: true
+          tags: ${{ env.MTM_VERIFY_PROJECT }}-migrate:verify
+          cache-from: type=gha,scope=docker
+
+      - name: Backup image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: backup
+          load: true
+          tags: ${{ env.MTM_VERIFY_PROJECT }}-backup:verify
+          cache-from: type=gha,scope=docker
+
+      # Same scanner and pin as the release workflow.
+      - name: Scan the migrate image (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.75.0
+          image-ref: ${{ env.MTM_VERIFY_PROJECT }}-migrate:verify
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+          vuln-type: os,library
+
+      - name: Scan the backup image (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.75.0
+          image-ref: ${{ env.MTM_VERIFY_PROJECT }}-backup:verify
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+          vuln-type: os,library
+
+      # Seeds a database and a bucket through the production compose file,
+      # backs them up, destroys everything but the off-site copy, restores,
+      # and compares every table and object. The same command a developer runs.
+      - name: Back up, destroy, restore
+        run: scripts/backup-drill.sh --no-build

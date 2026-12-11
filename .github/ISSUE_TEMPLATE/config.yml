@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/barakanu/mytaximanager/security/advisories/new
+    about: Privately, never in a public issue. SECURITY.md says what to include.
+  - name: Support
+    url: https://github.com/barakanu/mytaximanager/blob/main/SUPPORT.md
+    about: Where to ask a question, and what is and is not supported.

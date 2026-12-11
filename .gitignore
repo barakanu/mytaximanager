@@ -1,0 +1,51 @@
+node_modules/
+.next/
+out/
+build/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+coverage/
+.vitest/
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+
+backups/
+# Local working data: exports and scratch copies of the books. The build
+# context and the formatter already exclude it (.dockerignore, .prettierignore).
+data/
+# An operator's own overlay on the production stack, written on the host.
+docker-compose.override.yml
+# Off-site backup credentials, and anything age-encrypted or an identity to it.
+backup.env
+*.age
+age-identity*.txt
+*.tsbuildinfo
+
+# Generated Prisma client — rebuilt by `prisma generate`
+packages/database/src/generated/
+
+# Local scratch, editor, OS
+*.pem
+*.key
+*.p12
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Per-machine tool state. An editor's or an assistant's own directories
+# belong in a personal excludes file (`core.excludesFile`), not here.
+.mcp.json
+
+# Written by the dev server on start, one instruction file per agent that
+# reads one. Not files of this repository.
+apps/web/*.md
+
+# Written by `next typegen`, `next dev` and `next build`, each pointing it at its
+# own .next folder: tracked, every dev session left the tree dirty.
+apps/web/next-env.d.ts

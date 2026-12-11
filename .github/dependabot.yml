@@ -1,0 +1,139 @@
+version: 2
+
+# One morning for everything: weekly, Monday, 05:00 in Paris. Bumps that arrive
+# together are read together — a Prisma release beside the image that carries
+# its CLI, an action beside the workflow that pins it — and the week's pull
+# requests are open before anyone starts on them. Minor and patch releases are
+# grouped per ecosystem; a major arrives alone, because it is read alone.
+#
+# Every block waits seven days (cooldown) before a version bump. A yanked
+# release never becomes a pull request. Security updates are not delayed.
+# The label is `dependencies`, so the week's bumps filter as one list.
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/Paris
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+    # A yanked or malicious release is usually caught within a week.
+    # Security updates ignore this delay and still open immediately.
+    cooldown:
+      default-days: 7
+    # Grouping keeps the review load sane: one pull request per family rather
+    # than a dozen isolated bumps.
+    groups:
+      production-dependencies:
+        dependency-type: production
+        update-types: [minor, patch]
+      development-dependencies:
+        dependency-type: development
+        update-types: [minor, patch]
+    # Node's types follow the Node that runs the app (`mise.toml`, `Dockerfile`),
+    # not the newest one: a major ahead types APIs production does not have.
+    # Move them together with the runtime, on purpose.
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "chore(deps)"
+      prefix-development: "chore(deps)"
+
+  # The workflows, and the composite action they share: a `uses:` in
+  # `.github/actions/setup` is not under `.github/workflows`, so its directory
+  # is named, or its pins would be the ones nothing moves.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/setup
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/Paris
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "ci"
+      include: scope
+
+  # Base images in the Dockerfile (node, alpine), pinned by tag and digest;
+  # Dependabot moves both together.
+  #
+  # An image named in several files (Postgres, RustFS) must be bumped in each.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/Paris
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+    cooldown:
+      default-days: 7
+    groups:
+      base-images:
+        update-types: [minor, patch]
+    # A Node major is a runtime change (`mise.toml`, `.nvmrc`, `@types/node`
+    # move with it), so it never arrives as a bot bump. The backup image names
+    # its PostgreSQL client's major in the package (`postgresql18-client`), so a
+    # new Alpine branch either keeps that major or fails to build.
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "chore(docker)"
+
+  # Images the compose files run (postgres, rustfs), also pinned by tag and
+  # digest. A Postgres major is a backup and a restore, and moves the backup
+  # image's client with it (docs/postgres-major-upgrade.md): never a bot bump.
+  # The edge's images are not this repository's: the host runs the edge.
+  - package-ecosystem: docker-compose
+    directories:
+      - /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/Paris
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+    cooldown:
+      default-days: 7
+    groups:
+      stack-images:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "chore(docker)"
+
+  # Coverage checklist (keep this comment honest when adding ecosystems):
+  #   - root npm workspace                    → covered above
+  #   - GitHub Actions under .github/workflows, and the composite action in
+  #     .github/actions/setup                 → covered above
+  #   - root Dockerfile base images            → covered above (docker)
+  #   - compose images (postgres, rustfs)      → covered above (docker-compose)
+  #   - apps/worker/docker + packages/database/docker (a manifest and a
+  #     pnpm-lock.yaml each)
+  #     → intentionally NOT listed. Their versions follow the workspace via
+  #     `pnpm check:image-deps`; a Dependabot bump of those lockfiles alone
+  #     would fail that check. When the npm entry above moves Prisma or `pg`,
+  #     `node scripts/check-image-deps.mjs --fix` relocks both in the same
+  #     pull request.
+  #   - the toolchain (`mise.toml`, `.nvmrc`) and the Trivy version in
+  #     release.yml → no ecosystem reads them; they move by hand, together.

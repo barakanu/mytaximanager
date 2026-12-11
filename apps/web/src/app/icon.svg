@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="MyTaxiManager">
+  <!-- Soft cab yellow disc; charcoal mark — same pair as the primary action. -->
+  <circle cx="32" cy="32" r="32" fill="#ebc751" />
+  <g fill="none" stroke="#221906" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"
+    transform="translate(32 32) scale(0.78) translate(-32 -30)">
+    <circle cx="18" cy="36" r="9.5" />
+    <circle cx="46" cy="36" r="9.5" />
+    <path d="M18 36 30 19h-6" />
+    <path d="M30 19h11l5 17" />
+    <path d="M41 19 36 28" />
+  </g>
+</svg>

@@ -1,0 +1,10 @@
+{
+  "extends": "@mtm/tsconfig/library.json",
+  "compilerOptions": {
+    // Pure: no Node globals. `process`, `Buffer` or a file read in the domain
+    // fails to compile here, not only in review. Its tests need none either.
+    "types": []
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules"]
+}

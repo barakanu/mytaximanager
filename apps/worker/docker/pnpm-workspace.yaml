@@ -1,0 +1,17 @@
+# The worker image's install, a project of its own.
+#
+# Not a member of the repository's workspace: resolved there, `@prisma/client`
+# would be given the Prisma CLI the workspace holds as its optional peer, and
+# the image would carry the CLI, its studio and an embedded database to run a
+# bundle that needs none of them. Here the tree is these three packages and
+# what they import.
+packages:
+  - "."
+
+# A flat `node_modules`, as the image copies it: no store to link back to.
+nodeLinker: hoisted
+
+# Nothing runs at install time, as in the workspace. The client's own script
+# generates nothing the bundle uses: the generated client is inside the bundle.
+allowBuilds:
+  "@prisma/client": false

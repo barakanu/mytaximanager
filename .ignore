@@ -1,0 +1,33 @@
+# Files an indexer should skip. Git already ignores these; this file is for
+# tools that do not read .gitignore.
+
+# Dependencies and build output
+node_modules/
+.next/
+**/dist/
+**/build/
+**/out/
+coverage/
+**/*.tsbuildinfo
+
+# Generated Prisma client — rebuilt with `pnpm db:generate`
+packages/database/src/generated/
+
+# Secrets, local data, backups
+.env
+.env.*
+!.env.example
+backups/
+data/
+
+# Test and end-to-end artefacts
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+.vitest/
+
+# Logs and editor state
+*.log
+.DS_Store
+.idea/

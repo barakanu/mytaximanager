@@ -1,0 +1,72 @@
+name: Bug report
+description: Something behaves incorrectly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. If the problem concerns a figure that looks wrong,
+        please include the date and the motorcycle involved: it makes the entry
+        easy to find in the ledger.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you observed, and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to …
+        2. Enter …
+        3. See …
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Where it happened, as the navigation names it.
+      options:
+        - Today and the week (takings)
+        - Expenses
+        - Cash book, transfers and adjustments
+        - Debts and driver advances
+        - Capital, contributions, payouts and sales
+        - Fleet, papers and drivers
+        - Tasks and logbook
+        - Reports (overview, performance, profitability, statement)
+        - A record's page, a correction or its history
+        - Photographs and documents
+        - Offline queue and synchronisation
+        - Sign-in, accounts and settings
+        - Reminders and the weekly digest (worker)
+        - Deployment, images or backups
+        - Something else
+    validations:
+      required: true
+
+  - type: dropdown
+    id: connectivity
+    attributes:
+      label: Network conditions
+      description: Many problems only appear on an unreliable connection.
+      options:
+        - Stable connection
+        - Intermittent connection
+        - Fully offline
+        - Do not know
+    validations:
+      required: false
+
+  - type: input
+    id: device
+    attributes:
+      label: Device and browser
+      placeholder: Android 14, Chrome 141

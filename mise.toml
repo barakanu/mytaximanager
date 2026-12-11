@@ -1,0 +1,24 @@
+# Toolchain for this checkout. `mise install` is the install.
+#
+# Exact versions: a floating one (a major, a range) lets `mise.lock`, the image
+# and a CI runner each resolve a different patch, and a failure then shows in
+# one and not in the others. `mise.lock` records the artefact each resolved to,
+# on linux-arm64 and linux-x64. `.nvmrc` repeats the Node version for
+# `actions/setup-node`; there is no `.node-version`, which mise would read as a
+# second answer. Move every copy — `engines`, `packageManager`, the image —
+# together with the `node` and `pnpm` lines below.
+
+# mise itself, as exact as what it installs: an older mise refuses to run in
+# this checkout and names the version it needs. It stays above every table: under
+# one, TOML makes it a key of that table.
+min_version = "2026.10.2"
+
+[tools]
+node = "26.13.0"
+pnpm = "12.16.1"
+gitleaks = "8.30.1"
+actionlint = "1.7.12"
+shellcheck = "0.11.0"
+
+[settings]
+lockfile = true

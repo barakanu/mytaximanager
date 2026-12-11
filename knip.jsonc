@@ -1,0 +1,47 @@
+// knip: dead files, exports, types and dependencies fail `pnpm check:dead`.
+//
+// Workspaces come from pnpm-workspace.yaml; entries come from each manifest's
+// `exports`, the scripts in package.json and the plugins knip recognises
+// (vitest, playwright, next, oxlint, husky, lint-staged, commitlint, prettier,
+// dependency-cruiser). What follows is only what knip cannot see, one line
+// each, with the reason. An unexplained ignore is a finding hidden, not fixed.
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // A package's entry files (its `exports`) are its public surface: an export
+  // there that no other workspace imports is dead too. In-package tests import
+  // the module, not the barrel, so they do not keep a public symbol alive.
+  "includeEntryExports": true,
+  "workspaces": {
+    ".": {
+      // Named by `options.webpackConfig` in .dependency-cruiser.mjs, as a
+      // string: the resolver's alias for `@/…`, read by dependency-cruiser alone.
+      "ignore": [".dependency-cruiser.resolve.mjs"],
+      // dependency-cruiser's `parser: "swc"` loads it by name; nothing imports it.
+      "ignoreDependencies": ["@swc/core"],
+    },
+    "apps/web": {
+      // The fallback font is loaded by `next/font/local` through a path string in
+      // src/app/fonts.ts, which knip cannot follow.
+      "ignoreDependencies": ["@fontsource-variable/inter"],
+    },
+    "apps/worker": {
+      // healthcheck.ts is the second esbuild entry in build.mjs, run by the
+      // image's HEALTHCHECK; nothing in src imports it.
+      "entry": ["src/healthcheck.ts"],
+    },
+    "packages/database": {
+      // docker/prisma.config.mjs is COPY'd into the migrate image by the
+      // Dockerfile and read by Prisma there;
+      // nothing imports it, so it is named as the Prisma plugin's second config.
+      "prisma": { "config": ["prisma.config.ts", "docker/prisma.config.mjs"] },
+      // Imported only by the generated client under src/generated, which is
+      // gitignored and so not analysed; the runtime needs it.
+      "ignoreDependencies": ["@prisma/client"],
+    },
+    "packages/tsconfig": {
+      // The `plugins: [{ "name": "next" }]` entry of nextjs.json names the TS
+      // language-service plugin, not an import.
+      "ignoreUnresolved": ["next"],
+    },
+  },
+}

@@ -1,0 +1,10 @@
+{
+  "name": "@mtm/tsconfig",
+  "private": true,
+  "license": "MIT",
+  "files": [
+    "base.json",
+    "library.json",
+    "nextjs.json"
+  ]
+}

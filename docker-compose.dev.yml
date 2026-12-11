@@ -1,0 +1,80 @@
+# Local database and object storage. Production is docker-compose.yml.
+#
+# Its own project name, because Compose derives one from the directory
+# otherwise: both files would then describe the same `db` and `storage` in the
+# same project, and bringing one up would silently replace the other's
+# containers with its own configuration.
+name: mytaximanager-dev
+
+services:
+  db:
+    image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    restart: unless-stopped
+    # `pg_stat_statements` has to be preloaded at start-up; it cannot be turned
+    # on later. Without it the only answer to "which query is slow" is a guess.
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=top
+    environment:
+      POSTGRES_USER: mtm
+      POSTGRES_PASSWORD: mtm
+      POSTGRES_DB: mytaximanager
+    # Published on 5434, not Postgres's 5432 or the popular 5433: a developer
+    # machine usually runs more than one project, and whichever database starts
+    # second fails to bind — or, worse, the application connects to the other
+    # project's database. Override with MTM_DB_PORT (and DATABASE_URL with it).
+    #
+    # On the loopback only: this is the bootstrap superuser with a password
+    # written in this file, and a laptop on café wifi is on a network too.
+    ports:
+      - "127.0.0.1:${MTM_DB_PORT:-5434}:5432"
+    volumes:
+      # Each major's cluster lives in a directory of its own under this mount,
+      # and the image refuses to start over another major's files: a volume
+      # from PostgreSQL 17 is carried across, or dropped, by hand (README).
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mtm -d mytaximanager"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Photographs and documents. S3 API on 9010, console on 9011 (MTM_STORAGE_PORT,
+  # MTM_STORAGE_CONSOLE_PORT).
+  # https://github.com/rustfs/rustfs
+  storage:
+    image: rustfs/rustfs:1.0.7-glibc@sha256:a5d5067b6461a2b027df02984cd939947b154ad58ca3e05d5f141193c81a53de
+    restart: unless-stopped
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: mtm
+      RUSTFS_SECRET_KEY: mtm-local-only
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      # The browser PUTs the file itself, from the app origin, so RustFS must
+      # allow that origin: the development server (3010), the end-to-end server
+      # (3011), and APP_URL — which Compose reads from `.env` — when the app is
+      # reached some other way, such as a name behind a reverse proxy. These are
+      # developer origins only.
+      RUSTFS_CORS_ALLOWED_ORIGINS: "${APP_URL:-http://localhost:3010},http://localhost:3010,http://127.0.0.1:3010,http://127.0.0.1:3011"
+      # The console is a page of its own; only it calls its API.
+      RUSTFS_CONSOLE_CORS_ALLOWED_ORIGINS: "http://localhost:${MTM_STORAGE_CONSOLE_PORT:-9011},http://127.0.0.1:${MTM_STORAGE_CONSOLE_PORT:-9011}"
+    # Loopback only, like the database: root credentials in this file.
+    ports:
+      - "127.0.0.1:${MTM_STORAGE_PORT:-9010}:9000"
+      - "127.0.0.1:${MTM_STORAGE_CONSOLE_PORT:-9011}:9001"
+    volumes:
+      - objects:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  pgdata:
+  objects:

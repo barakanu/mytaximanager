@@ -1,0 +1,625 @@
+@import "tailwindcss";
+
+/**
+ * The application's design tokens.
+ *
+ * Named by role rather than by hue, so a screen says `bg-surface-2` and not
+ * `bg-slate-900`: the point of a token is that changing what "raised surface"
+ * means is one edit here rather than a search across ninety files.
+ *
+ * The look they describe is a quiet one: the figures first, and an interface
+ * that steps back from them. The palette is a soft taxi cab — warm charcoal
+ * grounds and one cab-yellow reserved for the one thing a screen asks a
+ * reader to do: its primary action. Each place's icon wears that place's
+ * hue; links, charts and headings stay in the inks. Green, amber and red say
+ * a state —
+ * money in or a result made, a figure incomplete, something late or refused —
+ * in tones held back far enough that a screen of them does not shout.
+ * Hierarchy comes from the type and the space around it: six sizes, three
+ * weights, a 4-pixel grid; a line or a box is drawn only where it separates
+ * something a reader acts on. The type is the device's own system face, with
+ * Inter behind it (`src/app/fonts.ts`).
+ *
+ * Two palettes. The dark one below is the default; a light one redefines the
+ * same variables further down, for a device that asks for it or whose system
+ * is set to light. The light one exists for the sun: this is a tool used
+ * outdoors, on a phone, at midday as often as at dusk, and light text on dark
+ * grey is what a bright screen washes out first. The theme is chosen per
+ * device and written onto `<html data-theme>` by the server.
+ *
+ * Every pair a screen puts together is measured, in both palettes, by
+ * `src/lib/theme-contrast.test.ts`: text 4.5:1, control boundaries 3:1. A new
+ * token needs a value in each palette and a place in that test.
+ */
+@theme {
+  /* Ground to raised, at night: a warm charcoal page (hue of the cab yellow,
+     held at a whisper of chroma), and each step above it a real, visible
+     increment, so a grouped list is told from the page by its ground alone,
+     without a frame drawn round it. */
+  --color-surface-0: oklch(0.23 0.014 85);
+  --color-surface-1: oklch(0.28 0.015 85);
+  --color-surface-2: oklch(0.33 0.016 85);
+  --color-surface-3: oklch(0.37 0.016 85);
+
+  /* A soft wash laid over whatever surface is under it: the ground of a
+     secondary button, a chip, the current line of the rail. The page's own
+     ink at a few percent, so it darkens a light surface and lightens a dark
+     one by the same visible step, wherever it sits. */
+  --color-fill: oklch(0.97 0.01 95 / 0.08);
+  --color-fill-strong: oklch(0.97 0.01 95 / 0.12);
+
+  /* Hairlines. `line` separates the rows of a list, `line-strong` is the edge
+     of a field a finger has to find. */
+  --color-line: oklch(0.45 0.016 85);
+  /* 3:1 against every surface it can sit on, the pressed one included: the
+     boundary of a control a finger has to find is held to the same floor as
+     text. */
+  --color-line-strong: oklch(0.7 0.02 85);
+
+  /* Text, in descending order of how much it wants to be read. `ink-faint` is
+     the floor, and is never drawn on the pressed surface. */
+  --color-ink: oklch(0.97 0.01 95);
+  --color-ink-muted: oklch(0.82 0.015 90);
+  --color-ink-faint: oklch(0.78 0.016 90);
+
+  /* The one accent. Reserved for the primary action — the button that does
+     what the screen is for — and the ring that shows where the keyboard is.
+     Spent on links or charts it stops meaning "this one". A place's icon
+     wears that place's hue, not this yellow. On the dark
+     page it is a soft cab yellow the label is charcoal on. */
+  --color-accent: oklch(0.84 0.14 92);
+  --color-accent-strong: oklch(0.88 0.12 92);
+  --color-accent-ink: oklch(0.22 0.035 85);
+  --color-accent-soft: oklch(0.84 0.14 92 / 0.18);
+
+  /* Status. Each has a solid tone for text and a soft wash for its container.
+     Warning sits a step more orange than the cab yellow, so a shortfall is
+     not mistaken for the primary action. */
+  --color-positive: oklch(0.77 0.11 160);
+  --color-positive-soft: oklch(0.77 0.11 160 / 0.13);
+  --color-warning: oklch(0.8 0.12 70);
+  --color-warning-soft: oklch(0.8 0.12 70 / 0.14);
+  --color-critical: oklch(0.77 0.13 22);
+  --color-critical-soft: oklch(0.77 0.13 22 / 0.14);
+
+  /* One hue per place, for its icon and the wash behind the open place's
+     current screen. Not the accent: the filled yellow stays the primary
+     action's. Day is the cab yellow, money the green of money in, the fleet
+     a blue, the reports a teal. */
+  --color-place-day: oklch(0.86 0.13 95);
+  --color-place-day-soft: oklch(0.86 0.13 95 / 0.16);
+  --color-place-money: oklch(0.78 0.12 160);
+  --color-place-money-soft: oklch(0.78 0.12 160 / 0.16);
+  --color-place-fleet: oklch(0.75 0.11 255);
+  --color-place-fleet-soft: oklch(0.75 0.11 255 / 0.18);
+  --color-place-reports: oklch(0.78 0.1 195);
+  --color-place-reports-soft: oklch(0.78 0.1 195 / 0.16);
+
+  /* Three radii, by what is rounded: a tag (a badge, a plate), a control (a
+     button, a field, a chip), a panel (a grouped list, a sheet, a popover).
+     A control inside a panel sits a step tighter than the panel round it.
+     Nothing else in the application is rounded but a disc. */
+  --radius-*: initial;
+  --radius-tag: 0.375rem;
+  --radius-control: 0.625rem;
+  --radius-panel: 1rem;
+
+  /* Six sizes. A caption, the secondary line, the body, a section's heading,
+     a screen's title, and the one figure a screen exists for — and no size
+     between them, so two things that matter differently never sit a pixel
+     apart. Line heights fall on the 4-pixel grid. */
+  --text-*: initial;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.75rem;
+  --text-lg--letter-spacing: -0.01em;
+  --text-xl: 1.75rem;
+  --text-xl--line-height: 2.25rem;
+  --text-xl--letter-spacing: -0.015em;
+  --text-2xl: 2.5rem;
+  --text-2xl--line-height: 2.75rem;
+  --text-2xl--letter-spacing: -0.025em;
+
+  /* Three weights: the text, what is named (a label, a control), and what is
+     read first (a title, a figure). */
+  --font-weight-*: initial;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  /* The device's own face, whatever it is, with Inter behind it (`fonts.ts`)
+     for the device that names none: a reader's system face is the one their
+     every other application is set in, already on the device, and drawn for
+     its screen. */
+  --font-*: initial;
+  --font-sans:
+    system-ui, ui-sans-serif, "Segoe UI", Roboto, "Noto Sans", var(--font-inter-face), sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "Roboto Mono", "Noto Sans Mono", monospace;
+
+  /* Two depths. A panel sits on the page by its ground; what floats over the
+     page — a popover, the undo bar, the phone's menu — casts the one shadow,
+     soft and short. */
+  --shadow-*: initial;
+  --shadow-panel: 0 0 #0000;
+  --shadow-raised:
+    0 1px 2px oklch(0.12 0.02 85 / 0.35), 0 12px 32px -8px oklch(0.12 0.02 85 / 0.55);
+
+  /* Motion answers a tap and shows what changed; it is never there for its
+     own sake. Short — a colour in 150 ms, a panel in 200, a sheet in 250 —
+     and gone when the reader asks for less motion (below). */
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  --ease-*: initial;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+
+  /* The four entrances, each answering a tap: a popover opening from its
+     button, a sheet rising from the bar, the scrim behind it, a toast arriving
+     over the corner it answers from. They move and fade and never scale: a
+     row scaled down while it arrives is a target under 44 pixels for 200 ms,
+     and `e2e/touch-targets.spec.ts` measured it. */
+  --animate-pop-in: pop-in 200ms cubic-bezier(0.2, 0, 0, 1);
+  --animate-sheet-in: sheet-in 250ms cubic-bezier(0.2, 0, 0, 1);
+  --animate-fade-in: fade-in 200ms cubic-bezier(0.2, 0, 0, 1);
+  --animate-toast-in: toast-in 200ms cubic-bezier(0.2, 0, 0, 1);
+
+  @keyframes pop-in {
+    from {
+      translate: 0 -0.25rem;
+      opacity: 0;
+    }
+  }
+  @keyframes sheet-in {
+    from {
+      translate: 0 1.5rem;
+      opacity: 0;
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes toast-in {
+    from {
+      translate: 0 0.5rem;
+      opacity: 0;
+    }
+  }
+}
+
+/**
+ * `dark:` for the rare thing a token cannot carry — a browser-drawn glyph that
+ * has to be inverted. Matches the dark palette however it was chosen.
+ */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) {
+      @slot;
+    }
+  }
+}
+
+/*
+ * The light palette, chosen on this device.
+ *
+ * Soft charcoal ink on near-white panels over a warm mist page — high contrast
+ * for the sun, with a grouped list still told from the page it sits on. The
+ * accent is a deep cab gold a pale label reads on; the status tones are
+ * darkened until they read as text on white and on their own wash. Written
+ * twice, identically — here and for a system set to light below — and the
+ * contrast test holds the two copies equal.
+ */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-surface-0: oklch(0.97 0.012 95);
+  --color-surface-1: oklch(0.995 0.004 95);
+  --color-surface-2: oklch(0.94 0.014 95);
+  --color-surface-3: oklch(0.905 0.016 95);
+  --color-fill: oklch(0.22 0.02 85 / 0.06);
+  --color-fill-strong: oklch(0.22 0.02 85 / 0.1);
+  --color-line: oklch(0.91 0.014 95);
+  --color-line-strong: oklch(0.55 0.02 85);
+  --color-ink: oklch(0.22 0.02 85);
+  --color-ink-muted: oklch(0.4 0.02 85);
+  --color-ink-faint: oklch(0.48 0.022 85);
+  --color-accent: oklch(0.5 0.13 80);
+  --color-accent-strong: oklch(0.44 0.13 80);
+  --color-accent-ink: oklch(0.995 0.005 95);
+  --color-accent-soft: oklch(0.5 0.13 80 / 0.12);
+  --color-positive: oklch(0.47 0.1 158);
+  --color-positive-soft: oklch(0.47 0.1 158 / 0.1);
+  --color-warning: oklch(0.49 0.11 65);
+  --color-warning-soft: oklch(0.65 0.13 70 / 0.16);
+  --color-critical: oklch(0.51 0.17 25);
+  --color-critical-soft: oklch(0.51 0.17 25 / 0.09);
+  --color-place-day: oklch(0.52 0.13 90);
+  --color-place-day-soft: oklch(0.52 0.13 90 / 0.12);
+  --color-place-money: oklch(0.46 0.11 160);
+  --color-place-money-soft: oklch(0.46 0.11 160 / 0.12);
+  --color-place-fleet: oklch(0.48 0.12 255);
+  --color-place-fleet-soft: oklch(0.48 0.12 255 / 0.12);
+  --color-place-reports: oklch(0.46 0.1 195);
+  --color-place-reports-soft: oklch(0.46 0.1 195 / 0.12);
+  --shadow-panel: 0 0 #0000;
+  --shadow-raised:
+    0 1px 2px oklch(0.22 0.02 85 / 0.06), 0 12px 32px -8px oklch(0.22 0.02 85 / 0.18);
+}
+
+/* The same palette, for a device whose system asks for light and has not
+   chosen otherwise here. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --color-surface-0: oklch(0.97 0.012 95);
+    --color-surface-1: oklch(0.995 0.004 95);
+    --color-surface-2: oklch(0.94 0.014 95);
+    --color-surface-3: oklch(0.905 0.016 95);
+    --color-fill: oklch(0.22 0.02 85 / 0.06);
+    --color-fill-strong: oklch(0.22 0.02 85 / 0.1);
+    --color-line: oklch(0.91 0.014 95);
+    --color-line-strong: oklch(0.55 0.02 85);
+    --color-ink: oklch(0.22 0.02 85);
+    --color-ink-muted: oklch(0.4 0.02 85);
+    --color-ink-faint: oklch(0.48 0.022 85);
+    --color-accent: oklch(0.5 0.13 80);
+    --color-accent-strong: oklch(0.44 0.13 80);
+    --color-accent-ink: oklch(0.995 0.005 95);
+    --color-accent-soft: oklch(0.5 0.13 80 / 0.12);
+    --color-positive: oklch(0.47 0.1 158);
+    --color-positive-soft: oklch(0.47 0.1 158 / 0.1);
+    --color-warning: oklch(0.49 0.11 65);
+    --color-warning-soft: oklch(0.65 0.13 70 / 0.16);
+    --color-critical: oklch(0.51 0.17 25);
+    --color-critical-soft: oklch(0.51 0.17 25 / 0.09);
+    --color-place-day: oklch(0.52 0.13 90);
+    --color-place-day-soft: oklch(0.52 0.13 90 / 0.12);
+    --color-place-money: oklch(0.46 0.11 160);
+    --color-place-money-soft: oklch(0.46 0.11 160 / 0.12);
+    --color-place-fleet: oklch(0.48 0.12 255);
+    --color-place-fleet-soft: oklch(0.48 0.12 255 / 0.12);
+    --color-place-reports: oklch(0.46 0.1 195);
+    --color-place-reports-soft: oklch(0.46 0.1 195 / 0.12);
+    --shadow-panel: 0 0 #0000;
+    --shadow-raised:
+      0 1px 2px oklch(0.22 0.02 85 / 0.06), 0 12px 32px -8px oklch(0.22 0.02 85 / 0.18);
+  }
+}
+
+/**
+ * One focus treatment for the whole application.
+ *
+ * Applied to everything focusable rather than per component, because the bug
+ * this prevents — a link a keyboard cannot see — is the one that gets missed
+ * component by component.
+ */
+@layer base {
+  :root {
+    color-scheme: dark;
+    /* Room for the home indicator on a phone, zero everywhere else. Read by the
+       bottom navigation and by the scroll padding below it. */
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    /* The phone's bottom bar — 4rem of tabs and its hairline — plus that room:
+       what anything pinned above the bar clears (`FormActions`, the toast). */
+    --above-nav: calc(4.25rem + var(--safe-bottom));
+    /* The one size a control is held to under a finger. The utilities say
+       `min-h-11`; this is the number they mean, for the places that compute
+       from it. */
+    --touch: 2.75rem;
+    /* The layers, from the page up: the sticky header, the phone's bar, what
+       floats over the page (a popover, the undo bar), the sheet, and the
+       toast, which answers a tap made inside any of them. Literals in six
+       files once, and the toast sat under the sheet. */
+    --z-header: 20;
+    --z-nav: 30;
+    --z-float: 30;
+    --z-sheet: 40;
+    --z-toast: 50;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    /* An anchor jump must not land under the sticky header. */
+    scroll-padding-top: 5rem;
+  }
+
+  /* A field focused near the end of a form scrolled under the pinned save
+     bar and the phone's bar: the page scrolls it clear of both. */
+  @media (max-width: 47.99rem) {
+    html {
+      scroll-padding-bottom: calc(var(--above-nav) + 4.5rem);
+    }
+    /* The undo bar and the toast share the corner above the phone's bar;
+       while an entry can still be taken back, the toast moves up past it. */
+    body:has([data-testid="undo-bar"]) [data-toast-viewport] {
+      bottom: calc(var(--above-nav) + 8.5rem);
+    }
+  }
+
+  html,
+  body {
+    min-height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-surface-0);
+    color: var(--color-ink-muted);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    /* A pull past the end of a list must not drag the whole page. */
+    overscroll-behavior-y: none;
+  }
+
+  /* The outline follows the element's own corners: a rounded chip or a
+     square tab kept its shape while focused once the ring stopped forcing
+     its own radius on it. */
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-accent-strong);
+    outline-offset: 2px;
+  }
+
+  /* Figures are compared column-wise far more often than they are read as
+     prose, so digits line up by default wherever a number is rendered. */
+  :where(td, th) {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The native marker is a platform detail that differs on every browser; the
+     disclosure primitive draws its own. */
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary {
+    list-style: none;
+  }
+
+  /* On a desk the sync badge floats in the content's top-right corner and the
+     page starts at the very top. While the badge is drawn — a queue waiting,
+     a refusal — the page moves down under it rather than sharing the corner
+     with its own header actions. The live region alone (sr-only) draws nothing. */
+  @media (min-width: 48rem) {
+    .app-content:has(.sync-slot > div > :not(.sr-only)) > main {
+      padding-top: 4.75rem;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+    /* The one motion that carries information: a saving button must still
+       look busy, or a tap that is being answered looks like one that was not. */
+    .animate-spin {
+      animation-duration: 1s !important;
+      animation-iteration-count: infinite !important;
+    }
+    /* A press that shrinks the control is motion. The colour change stays. */
+    :where(button, a, [role="button"]):active {
+      scale: none !important;
+    }
+  }
+}
+
+/*
+ * The headline figure and the title.
+ *
+ * One figure a screen exists for — the day's total, the cash in hand, a
+ * rate — is the largest thing on it, in the text's own face at its heaviest
+ * weight, its digits set tight and tabular. A `Money` inside a `.figure`
+ * draws its currency at half the digits' size, on the same baseline, so the
+ * francs are read first and the unit is beside them, not competing. The
+ * figure never breaks inside a number; the currency may drop to its own line
+ * where a column is narrower than the amount.
+ */
+@layer components {
+  .figure {
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: -0.025em;
+    font-variant-numeric: tabular-nums;
+  }
+  .figure [data-run="currency"] {
+    font-size: 0.5em;
+    font-weight: 500;
+    letter-spacing: 0;
+  }
+  /* Words written inside a figure, under it: a rate's target, a count's
+     breakdown. Back to the caption's size and weight — inside a `.figure` they
+     inherited the figure's tight setting. */
+  .figure-note {
+    display: block;
+    margin-top: 0.5rem;
+    color: var(--color-ink-faint);
+    font-size: var(--text-xs);
+    font-weight: 400;
+    line-height: var(--text-xs--line-height);
+    letter-spacing: 0;
+  }
+  /* The rail's list, where it scrolls: a shade that deepens along whichever
+     edge there is more list beyond, and is covered at the end of the list.
+     Four backgrounds and no script — the two covers travel with the content
+     (`local`), the two shades stay with the box (`scroll`). */
+  .rail-scroll {
+    background:
+      linear-gradient(var(--color-surface-0) 40%, transparent) center top,
+      linear-gradient(transparent, var(--color-surface-0) 60%) center bottom,
+      linear-gradient(var(--color-line), transparent) center top,
+      linear-gradient(transparent, var(--color-line)) center bottom;
+    background-repeat: no-repeat;
+    background-size:
+      100% 2rem,
+      100% 2rem,
+      100% 0.75rem,
+      100% 0.75rem;
+    background-attachment: local, local, scroll, scroll;
+  }
+  /* A title: the heaviest weight, set a little tight, as large type is. */
+  .display {
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.015em;
+  }
+}
+
+/*
+ * The phone's bar says the screen's name once.
+ *
+ * The bar and the page's own title said it twice, one under the other, on
+ * every screen. Where the browser can tie a drawing to the scroll, the page
+ * now starts in the bar's row, under a bar that is not drawn yet: its ground,
+ * its hairline and its name arrive as the page moves and the title goes under
+ * it, and until then a tap in that row reaches the page. The undrawn bar is
+ * the rule and the drawn one the animation, because a page too short to
+ * scroll has no timeline to run: it keeps the rule, and its title stays in
+ * view. While the sync badge has something to say the page starts below the
+ * bar, as it does on a desk. A browser that cannot do this keeps the bar it
+ * had.
+ *
+ * Outside the layers: the bar's ground and hairline are utilities on the
+ * element, and a rule in a layer does not outrank them.
+ *
+ * On a screen only: a sheet of paper is narrower than 48rem too, and there
+ * the bar is not printed at all — a page pulled up into its row lost its
+ * title off the top of the sheet.
+ */
+@media screen and (max-width: 47.99rem) {
+  @supports (animation-timeline: scroll()) {
+    .app-content > header {
+      border-color: transparent;
+      background-color: transparent;
+      pointer-events: none;
+      animation: bar-ground linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0.25rem 1rem;
+    }
+    .app-content > header .bar-title {
+      opacity: 0;
+      animation: bar-name linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0.75rem 1.5rem;
+    }
+    /* The bar's own height: its padding, the badge's row, its hairline. */
+    .app-content:not(:has(.sync-slot > div > :not(.sr-only))) > main {
+      margin-top: calc(-3.25rem - 1px);
+    }
+  }
+}
+
+@keyframes bar-ground {
+  to {
+    border-color: var(--color-line);
+    background-color: var(--color-surface-0);
+    pointer-events: auto;
+  }
+}
+
+@keyframes bar-name {
+  to {
+    opacity: 1;
+  }
+}
+
+/*
+ * On paper.
+ *
+ * The monthly statement is printed, or saved as a PDF, to be sent to a
+ * partner or kept in a folder. Paper is white and its ink is black, so the
+ * tokens are pinned to that whatever theme the device chose — with
+ * `!important`, because the palettes above win on specificity and a theme
+ * is not something a printout should have. The navigation, the sync badge
+ * and every control go: a sheet of paper cannot be tapped.
+ */
+@media print {
+  :root {
+    color-scheme: light !important;
+    --color-surface-0: #fff !important;
+    --color-surface-1: #fff !important;
+    /* Warm greys on paper, of the same family as the screen's mist and charcoal. */
+    --color-surface-2: #f3f0e6 !important;
+    --color-surface-3: #e6e1d4 !important;
+    --color-line: #d4cec0 !important;
+    --color-line-strong: #9a9280 !important;
+    --color-ink: #000 !important;
+    --color-ink-muted: #2a2418 !important;
+    --color-ink-faint: #524a3c !important;
+    --color-accent: #7a4e00 !important;
+    --color-accent-strong: #7a4e00 !important;
+    --color-accent-ink: #fff !important;
+    --color-accent-soft: transparent !important;
+    --color-positive: #14532d !important;
+    --color-positive-soft: transparent !important;
+    --color-warning: #7c2d12 !important;
+    --color-warning-soft: transparent !important;
+    --color-critical: #7f1d1d !important;
+    --color-critical-soft: transparent !important;
+    --color-place-day: #7a5a00 !important;
+    --color-place-day-soft: transparent !important;
+    --color-place-money: #14532d !important;
+    --color-place-money-soft: transparent !important;
+    --color-place-fleet: #1e3a8a !important;
+    --color-place-fleet-soft: transparent !important;
+    --color-place-reports: #115e59 !important;
+    --color-place-reports-soft: transparent !important;
+    --shadow-panel: none !important;
+    --shadow-raised: none !important;
+  }
+
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+
+  /* The rail, the bottom bar, the phone's title bar with the sync badge. */
+  nav,
+  .app-content > header {
+    display: none !important;
+  }
+
+  /* The shell is a two-column grid on a desk; with the rail gone the page
+     takes the whole sheet. */
+  :has(> .app-content) {
+    display: block !important;
+  }
+
+  .app-content > main {
+    padding: 0 !important;
+  }
+
+  /* Controls: every button, form and folded explanation. What is printed is
+     what was read, not what could be tapped. */
+  button,
+  form,
+  summary {
+    display: none !important;
+  }
+
+  a {
+    color: inherit !important;
+    text-decoration: none !important;
+  }
+
+  * {
+    box-shadow: none !important;
+  }
+
+  /* A card must not be cut across two sheets. */
+  section,
+  table {
+    break-inside: avoid;
+  }
+}

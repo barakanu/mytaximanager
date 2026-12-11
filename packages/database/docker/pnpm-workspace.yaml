@@ -1,0 +1,29 @@
+# The migrate image's install, a project of its own.
+#
+# Not a member of the repository's workspace, for the reason the worker image's
+# is not (apps/worker/docker/pnpm-workspace.yaml): the tree is the Prisma CLI,
+# `pg` for the provisioner, and what they import.
+packages:
+  - "."
+
+# A flat `node_modules`, as the image copies it: no store to link back to.
+nodeLinker: hoisted
+
+# Build scripts are opt-in here as they are in the workspace. The two Prisma
+# packages run theirs: `@prisma/engines` fetches the schema engine
+# `docker/migrate-entrypoint.sh` spawns, and the Dockerfile then checks the
+# binary is there, because that fetch fails in silence.
+allowBuilds:
+  "@prisma/engines": true
+  prisma: true
+
+# The workspace's overrides, mirrored: `pnpm check:image-deps` holds the two
+# lists to each other (pnpm-workspace.yaml at the repository root says why
+# each is there).
+overrides:
+  cross-spawn: 7.1.2
+  deepmerge-ts: 8.0.2
+  effect: 3.22.1
+  lodash: 4.18.1
+  mysql2: 3.24.5
+  source-map-js: 1.2.2

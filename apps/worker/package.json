@@ -1,0 +1,30 @@
+{
+  "name": "@mtm/worker",
+  "private": true,
+  "type": "module",
+  "description": "Scheduler for the reminders, the weekly digest and the purges.",
+  "license": "MIT",
+  "scripts": {
+    "build": "node ./build.mjs",
+    "start": "tsx src/main.ts",
+    "dev": "tsx watch src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@mtm/domain": "workspace:*",
+    "@mtm/platform": "workspace:*",
+    "@mtm/services": "workspace:*",
+    "dotenv": "catalog:"
+  },
+  "devDependencies": {
+    "@mtm/tsconfig": "workspace:*",
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "esbuild": "catalog:",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -1,0 +1,506 @@
+# Production-shaped stack. Secrets come from the environment, never from this file.
+#
+# How a host is set up, and how each of these is operated, is the operator's
+# own runbook's.
+#
+# It publishes no port, not even on the loopback. The way in is the Traefik edge
+# the host runs for everything it serves: `app` and `storage` join that edge's
+# network and carry their own routing as labels, so the rules travel with the
+# stack.
+#
+# Third-party images are pinned by tag and digest.
+#
+# Named explicitly so it stays this project whatever the checkout is called,
+# and so it can never share one with docker-compose.dev.yml.
+name: mytaximanager
+
+# Every service logs to Docker's json-file driver, rotated: without a cap, a
+# chatty week fills the disk the database lives on.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+# No process in this stack gains a privilege after it starts: setuid binaries
+# and file capabilities are ignored.
+x-hardening: &hardening
+  logging: *logging
+  security_opt:
+    - no-new-privileges=true
+  cap_drop:
+    - ALL
+
+# What the application and the worker both read, and the only way anything
+# reaches them. Neither has an `env_file`: handing a process that serves
+# requests the whole `.env` handed it the schema owner's password and the
+# backup's too, and the owner can switch off the triggers that keep the ledger
+# append-only. What is not on this list, or on the short list each of them adds
+# below, is not in the container.
+#
+# `.env.example` is the operator's copy of these names, and
+# `packages/platform/src/security/production-env.ts` the list the app refuses
+# to start without: keep the three in step.
+x-app-environment: &app-environment
+  # The application role: it may read and write rows and nothing else. The
+  # owner's password is `migrate`'s alone.
+  DATABASE_URL: postgresql://mtm_app:${POSTGRES_APP_PASSWORD}@db:5432/mytaximanager?schema=public
+  APP_URL: ${APP_URL:?set APP_URL}
+  # Inside the compose network the S3 API is `storage`. Signed URLs must name
+  # the host the phone can reach instead (STORAGE_PUBLIC_URL) — and the worker
+  # needs the internal one too: its purge job deletes objects server-side.
+  STORAGE_ENDPOINT: http://storage:9000
+  STORAGE_PUBLIC_URL: ${STORAGE_PUBLIC_URL:?set STORAGE_PUBLIC_URL}
+  STORAGE_BUCKET: ${STORAGE_BUCKET:?set STORAGE_BUCKET}
+  STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:?set STORAGE_ACCESS_KEY}
+  STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:?set STORAGE_SECRET_KEY}
+  STORAGE_REGION: ${STORAGE_REGION:-us-east-1}
+  STORAGE_FORCE_PATH_STYLE: ${STORAGE_FORCE_PATH_STYLE:-true}
+  # Web push. Both halves of the pair or neither; unset, notifications are
+  # written and not delivered.
+  VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+  VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+  VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+  # Mail. An empty SMTP_HOST disables outbound mail, deliberately and quietly.
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+  # Always encrypted. Empty, SMTP_SECURE follows the port (implicit TLS on 465,
+  # STARTTLS required on any other); SMTP_REQUIRE_TLS=false lifts that
+  # requirement for a relay on the loopback only (notifications/email.ts).
+  SMTP_SECURE: ${SMTP_SECURE:-}
+  SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-}
+  # How fleets pay the platform, whom they reach and who sells are written in
+  # the console (/admin/profile), not here.
+  # RFC 9116 Contact for /.well-known/security.txt. A deployment refuses to
+  # start while this is empty or an example.com placeholder (insecure-production).
+  MTM_SECURITY_CONTACT: ${MTM_SECURITY_CONTACT:-}
+  # The operator's word that it had the terms and the privacy notice reviewed
+  # and adapted for its service: 1, or empty — /terms and /privacy then say
+  # they are the template shipped with the software. Anything else stops the
+  # start (legal-texts).
+  MTM_LEGAL_TEXTS_REVIEWED: ${MTM_LEGAL_TEXTS_REVIEWED:-}
+  # Not a credential: the figure the privacy notice quotes for how long erased
+  # data can remain in the backups. The same expression as the backup service's
+  # below, so the notice and the pruning cannot disagree.
+  BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+
+# The edge is identified by three variables, so this file names no particular
+# proxy deployment: EDGE_NETWORK (its Docker network, which must exist and which
+# the edge must be on), EDGE_ENTRYPOINT (the entrypoint that terminates TLS) and
+# EDGE_CERT_RESOLVER (its ACME resolver; empty for an edge that loads
+# certificates from files — one dash below, so an empty value is a value).
+#
+# APP_DOMAIN and FILES_DOMAIN are the same two names as APP_URL and
+# STORAGE_PUBLIC_URL, and the files name must be a host of its own, never a path
+# on the application's: upload links are signed against it, and a proxy that
+# rewrote the host would invalidate every signature. Prefer `{app}-files.{base}`
+# for FILES_DOMAIN so a shared apex wildcard covers it and two apps on one host
+# never share an ambiguous `files.` name.
+networks:
+  # Compose's implicit network for this project, restated because a service
+  # that names one network stops joining it otherwise. Everything but `app` and
+  # `storage` is on this one alone.
+  default:
+  edge:
+    name: ${EDGE_NETWORK:?set EDGE_NETWORK to the network of the host's Traefik edge}
+    external: true
+
+services:
+  db:
+    <<: *hardening
+    # The backup image's PostgreSQL client (Dockerfile, `backup`) follows this
+    # major: pg_dump refuses a newer server than itself. A new major is never
+    # a change of this line alone: the data directory of one major does not
+    # open under the next, and the way across is a backup and a restore
+    # (docs/postgres-major-upgrade.md).
+    image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    restart: unless-stopped
+    # The entrypoint starts as root to own the data directory, then drops to the
+    # postgres user: exactly these, and nothing once it has.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      POSTGRES_USER: mtm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: mytaximanager
+      # Page checksums, so a corrupt block raises `invalid page in block`
+      # instead of being handed back as data — and copied into the dump, which
+      # is logical and reads through the buffer manager. Honoured only while
+      # `mtm_pgdata` is empty, at initdb; once the cluster exists the only way
+      # back is `pg_checksums --enable` on a stopped one. PostgreSQL 18 turns
+      # them on by itself; said here so the cluster does not depend on that.
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    # `pg_stat_statements` can only be preloaded at start-up, never turned on
+    # later, and this is the cluster where "which query is slow" is a question
+    # about real books rather than a guess. Nothing in the repository creates
+    # the extension, a property of the server rather than of a role: an
+    # operator runs `CREATE EXTENSION pg_stat_statements` once, as the owner,
+    # and no deployment depends on it (docs/operations.md, "Query
+    # statistics"). The development stack has preloaded it all along.
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=top
+    volumes:
+      # The image keeps each major's cluster in a directory of its own under
+      # this mount (`18/docker`), and refuses to start when it finds another
+      # major's files here instead of creating an empty cluster beside them.
+      # That refusal is what stands between a deploy over the previous
+      # major's volume and an application serving empty books, and it holds
+      # only while this is the same volume, mounted at this path: a new volume
+      # name here would be initialised empty, and the stack would come up on
+      # it. The way across a major is docs/postgres-major-upgrade.md.
+      - mtm_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mtm -d mytaximanager"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # Ceilings, not reservations: one container cannot take the host's memory,
+    # every core, or enough processes to lock the others out.
+    mem_limit: 1g
+    cpus: 1
+    pids_limit: 512
+
+  # Photographs and documents. The browser talks to this S3 API directly
+  # (signed URLs); the application only issues the URL and records the result.
+  # https://github.com/rustfs/rustfs
+  #
+  # The store itself still starts with one root credential: RustFS 1.0 has no
+  # scriptable way to mint a scoped user. The nightly backup can use a second
+  # principal (GetObject and ListBucket only) when the operator's store can
+  # create one — STORAGE_BACKUP_ACCESS_KEY / STORAGE_BACKUP_SECRET_KEY. Unset,
+  # it keeps this root key. What faces the internet is narrowed at the edge
+  # instead: signed GET, HEAD and PUT on object keys, nothing else (the labels
+  # below). Restore always uses the root key: putting objects back is a write.
+  storage:
+    <<: *hardening
+    image: rustfs/rustfs:1.0.7-glibc@sha256:a5d5067b6461a2b027df02984cd939947b154ad58ca3e05d5f141193c81a53de
+    restart: unless-stopped
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: ${STORAGE_ACCESS_KEY:?set STORAGE_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${STORAGE_SECRET_KEY:?set STORAGE_SECRET_KEY}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_CORS_ALLOWED_ORIGINS: ${APP_URL:?set APP_URL}
+    volumes:
+      - mtm_objects:/data
+    networks: [default, edge]
+    labels:
+      traefik.enable: "true"
+      # The stack is on two networks; without this the edge may dial the one
+      # it cannot reach.
+      traefik.docker.network: ${EDGE_NETWORK}
+      traefik.http.services.mtm-files.loadbalancer.server.port: "9000"
+
+      # What the internet may ask of the object store, and nothing else.
+      #
+      # Two routers reach it — a signed object request, and the browser's
+      # preflight for that same key — and no third router exists, so anything
+      # else on the deployment host matches nothing and Traefik answers 404 without ever
+      # reaching a store that holds one root credential and answers bucket
+      # listings and an admin API. That absence IS the allowlist; adding a
+      # catch-all router for the deployment host would undo it.
+      #
+      # The path is the key shape `buildObjectKey` mints (packages/platform/src/storage):
+      # <bucket>/<fleetId>/<yyyy-mm>/<yyyy-mm-dd>/<uuid>.<ext>, path-style
+      # (legacy keys without fleetId still match). `$$` is a literal `$` —
+      # Compose reads a single one as an interpolation.
+      traefik.http.routers.mtm-files-object.rule: >-
+        Host(`${FILES_DOMAIN:?set FILES_DOMAIN}`) &&
+        (Method(`GET`) || Method(`HEAD`) || Method(`PUT`)) &&
+        PathRegexp(`^/${STORAGE_BUCKET}/([0-9a-fA-F-]{36}/)?[0-9]{4}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9a-fA-F-]{36}\.[A-Za-z0-9]{2,5}$$`) &&
+        QueryRegexp(`X-Amz-Signature`, `.+`)
+      traefik.http.routers.mtm-files-object.entrypoints: ${EDGE_ENTRYPOINT:-websecure}
+      traefik.http.routers.mtm-files-object.tls: "true"
+      traefik.http.routers.mtm-files-object.tls.certresolver: ${EDGE_CERT_RESOLVER-letsencrypt}
+      traefik.http.routers.mtm-files-object.service: mtm-files
+      traefik.http.routers.mtm-files-object.middlewares: mtm-files-headers,mtm-files-body
+
+      traefik.http.routers.mtm-files-preflight.rule: >-
+        Host(`${FILES_DOMAIN}`) &&
+        Method(`OPTIONS`) &&
+        PathRegexp(`^/${STORAGE_BUCKET}/([0-9a-fA-F-]{36}/)?[0-9]{4}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9a-fA-F-]{36}\.[A-Za-z0-9]{2,5}$$`)
+      traefik.http.routers.mtm-files-preflight.entrypoints: ${EDGE_ENTRYPOINT:-websecure}
+      traefik.http.routers.mtm-files-preflight.tls: "true"
+      traefik.http.routers.mtm-files-preflight.tls.certresolver: ${EDGE_CERT_RESOLVER-letsencrypt}
+      traefik.http.routers.mtm-files-preflight.service: mtm-files
+      traefik.http.routers.mtm-files-preflight.middlewares: mtm-files-headers
+
+      # Nothing served from here is a page: no sniffing, a sandbox with an
+      # opaque origin, no subresources, no framing.
+      traefik.http.middlewares.mtm-files-headers.headers.stsSeconds: "63072000"
+      traefik.http.middlewares.mtm-files-headers.headers.stsIncludeSubdomains: "true"
+      traefik.http.middlewares.mtm-files-headers.headers.stsPreload: "true"
+      traefik.http.middlewares.mtm-files-headers.headers.contentTypeNosniff: "true"
+      traefik.http.middlewares.mtm-files-headers.headers.referrerPolicy: no-referrer
+      traefik.http.middlewares.mtm-files-headers.headers.contentSecurityPolicy: >-
+        sandbox; default-src 'none'; img-src 'self'; frame-ancestors 'none'
+      traefik.http.middlewares.mtm-files-headers.headers.customresponseheaders.Server: ""
+      # 20 MB: a photograph or an invoice, never a film. Traefik answers 413 past
+      # it, and spools all but the first 2 MB to its capped temporary directory.
+      traefik.http.middlewares.mtm-files-body.buffering.maxRequestBodyBytes: "20971520"
+      traefik.http.middlewares.mtm-files-body.buffering.memRequestBodyBytes: "2097152"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    mem_limit: 512m
+    cpus: 0.5
+    pids_limit: 512
+
+  migrate:
+    <<: *hardening
+    build:
+      context: .
+      target: migrate
+    environment:
+      # The only service that holds the owner's credentials. It migrates, then
+      # creates the application role and the backup role and grants each what it
+      # needs — the roles and passwords it creates are the ones in DATABASE_URL
+      # and DATABASE_BACKUP_URL, so the app, the worker and the backup can only
+      # ever be as privileged as this step made them.
+      DATABASE_ADMIN_URL: postgresql://mtm:${POSTGRES_PASSWORD}@db:5432/mytaximanager?schema=public
+      DATABASE_URL: postgresql://mtm_app:${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD}@db:5432/mytaximanager?schema=public
+      DATABASE_BACKUP_URL: postgresql://mtm_backup:${POSTGRES_BACKUP_PASSWORD:?set POSTGRES_BACKUP_PASSWORD}@db:5432/mytaximanager
+    # Nothing in the image changes at run: it deploys migrations and grants
+    # roles. The Prisma CLI's scratch space is HOME, which the image puts in
+    # /tmp, and this is the tmpfs it lands on.
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 512m
+    cpus: 0.5
+    pids_limit: 256
+
+  app:
+    <<: *hardening
+    build:
+      context: .
+      target: runner
+      args:
+        # Optional: `MTM_GIT_SHA=$(git rev-parse HEAD) docker compose build app`
+        # so the footer names this checkout. Unset → "unknown" (no `.git` in
+        # the image context).
+        MTM_GIT_SHA: ${MTM_GIT_SHA:-unknown}
+    restart: unless-stopped
+    # Nothing in the image changes at run time. Scratch is /tmp; `.next/cache`
+    # stays as a belt for anything that still touches that path. Next itself is
+    # told not to flush the prerender cache to disk (`isrFlushToDisk: false` in
+    # apps/web/next.config.ts), so it never writes under `.next/server/app` on
+    # this read-only root.
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/apps/web/.next/cache
+    volumes:
+      # The backup service's last successful run, which the operator's console
+      # shows. Read-only: the application never writes it.
+      - mtm_backup_status:/backup-status:ro
+    environment:
+      <<: *app-environment
+      # The object store's own host, for the Content-Security-Policy the
+      # application sends.
+      FILES_DOMAIN: ${FILES_DOMAIN}
+      # Cookie Secure flag: it may force Secure on, never off. Unset, a
+      # deployment is Secure because NODE_ENV is production.
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
+      # How many proxies append to X-Forwarded-For before a request reaches the
+      # app. The sign-in throttle keys on the entry that many places from the
+      # right; everything left of it is whatever the client chose to send. One
+      # is the edge, which drops the header a stranger sent and writes its own.
+      # Too low, and every client looks like the proxy in front and shares its
+      # window; too high, and a client can forge its own.
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
+    expose:
+      - "3000"
+    networks: [default, edge]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${EDGE_NETWORK}
+      traefik.http.routers.mtm-app.rule: Host(`${APP_DOMAIN:?set APP_DOMAIN}`)
+      traefik.http.routers.mtm-app.entrypoints: ${EDGE_ENTRYPOINT:-websecure}
+      traefik.http.routers.mtm-app.tls: "true"
+      traefik.http.routers.mtm-app.tls.certresolver: ${EDGE_CERT_RESOLVER-letsencrypt}
+      traefik.http.routers.mtm-app.service: mtm-app
+      traefik.http.routers.mtm-app.middlewares: mtm-app-headers,mtm-app-inflight,mtm-app-body,mtm-compress
+      traefik.http.services.mtm-app.loadbalancer.server.port: "3000"
+      # The application sets its own security headers; these two belong to the
+      # edge, where the certificate is and where the proxy signs its answers.
+      traefik.http.middlewares.mtm-app-headers.headers.stsSeconds: "63072000"
+      traefik.http.middlewares.mtm-app-headers.headers.stsIncludeSubdomains: "true"
+      traefik.http.middlewares.mtm-app-headers.headers.stsPreload: "true"
+      traefik.http.middlewares.mtm-app-headers.headers.customresponseheaders.Server: ""
+      traefik.http.middlewares.mtm-compress.compress: "true"
+      # One entrypoint holds :443 and gives a whole request fifteen minutes to
+      # arrive — the lifetime of a signed upload link, which only the files host
+      # uses. So this router caps how many requests may be in flight at once and
+      # how large each body may be. Keyed on the host, not the caller: the fleet
+      # shares one mobile NAT.
+      traefik.http.middlewares.mtm-app-inflight.inFlightReq.amount: "200"
+      traefik.http.middlewares.mtm-app-inflight.inFlightReq.sourceCriterion.requestHost: "true"
+      # 4 MB: more than the largest reconnection batch (200 operations, each
+      # able to carry a 2000-character note), under the 10 MB Next's proxy
+      # would silently truncate at. Traefik answers 413 past it, which the
+      # device reads as "not a verdict" (`packages/domain/src/offline/outcome.ts`) and
+      # keeps what it was sending. Photographs never come this way.
+      traefik.http.middlewares.mtm-app-body.buffering.maxRequestBodyBytes: "4194304"
+      traefik.http.middlewares.mtm-app-body.buffering.memRequestBodyBytes: "262144"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      storage:
+        condition: service_healthy
+    mem_limit: 768m
+    cpus: 1
+    pids_limit: 512
+
+  worker:
+    <<: *hardening
+    build:
+      context: .
+      target: worker
+      args:
+        MTM_GIT_SHA: ${MTM_GIT_SHA:-unknown}
+    restart: unless-stopped
+    # The heartbeat file (WORKER_HEARTBEAT_FILE, in the image) is the only thing
+    # it writes.
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      <<: *app-environment
+      # Optional dead-man switch (self-hosted Healthchecks): pinged every few
+      # minutes while no job is failing, `<url>/fail` as soon as one is.
+      WORKER_HEALTHCHECK_URL: ${WORKER_HEALTHCHECK_URL:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 256
+    # Docker's own default, stated because the worker depends on it: it gives a
+    # running job eight seconds to finish before closing the pool, which only
+    # works while SIGKILL is further away than that. `SHUTDOWN_GRACE_MS` in
+    # `apps/worker/src/main.ts` is the other half of this number.
+    stop_grace_period: 10s
+
+  # Encrypted backups of the ledger and of every photograph.
+  #
+  # Nightly: a pg_dump and each object the bucket gained, streamed into age so
+  # nothing readable touches the disk, kept for BACKUP_RETENTION_DAYS (never
+  # fewer than the BACKUP_KEEP_MIN newest dumps), and copied off-site when
+  # BACKUP_REMOTE is set. A failed run prunes nothing, and the container turns
+  # unhealthy once the last success is older than BACKUP_MAX_AGE_HOURS.
+  #
+  # A backup nobody has restored is a hope, not a backup: `docker/restore.sh` is
+  # the way back and `scripts/backup-drill.sh` rehearses the whole round trip.
+  #
+  # Dumps as `mtm_backup`, which reads every row and can write none.
+  backup:
+    <<: *hardening
+    build:
+      context: .
+      target: backup
+    restart: unless-stopped
+    # Off-site replication and its dead-man switch, optional: BACKUP_REMOTE, the
+    # RCLONE_CONFIG_* variables that define that remote, BACKUP_HEALTHCHECK_URL.
+    # A file of their own, so the off-site credentials never reach the
+    # application. Template: backup.env.example.
+    env_file:
+      - path: ./backup.env
+        required: false
+    read_only: true
+    environment: &backup-environment
+      PGUSER: mtm_backup
+      PGPASSWORD: ${POSTGRES_BACKUP_PASSWORD:?set POSTGRES_BACKUP_PASSWORD}
+      # Required: plaintext backups next to a cash ledger are not worth keeping.
+      # One or more age recipients (`age1…`), separated by spaces or commas. The
+      # matching identity stays off the deployment host; it is needed only to restore.
+      AGE_PUBLIC_KEY: ${AGE_PUBLIC_KEY:?set AGE_PUBLIC_KEY}
+      # Read through the S3 API, as the application writes: the store's own
+      # on-disk format is not something to restore from.
+      STORAGE_ENDPOINT: http://storage:9000
+      STORAGE_BUCKET: ${STORAGE_BUCKET:?set STORAGE_BUCKET}
+      # Read-only principal when the store can mint one. Both halves, or
+      # neither: a missing pair falls back to the root key the app signs with.
+      # Restore (the profile below) overrides these back to the root key.
+      STORAGE_ACCESS_KEY: ${STORAGE_BACKUP_ACCESS_KEY:-${STORAGE_ACCESS_KEY:?set STORAGE_ACCESS_KEY}}
+      STORAGE_SECRET_KEY: ${STORAGE_BACKUP_SECRET_KEY:-${STORAGE_SECRET_KEY:?set STORAGE_SECRET_KEY}}
+      STORAGE_REGION: ${STORAGE_REGION:-us-east-1}
+      # Days a dump — or the copy of an object erased from the bucket — is kept.
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      # The newest dumps kept whatever their age.
+      BACKUP_KEEP_MIN: ${BACKUP_KEEP_MIN:-7}
+      # Healthcheck threshold: hours since the last successful run.
+      BACKUP_MAX_AGE_HOURS: ${BACKUP_MAX_AGE_HOURS:-26}
+    volumes: &backup-volumes
+      # Another disk than the database's, ideally: BACKUP_DIR moves it. Owned
+      # by uid 10001, which the image runs as.
+      - ${BACKUP_DIR:-./backups}:/backups
+      # The last successful run, for the operator's console (the app mounts
+      # it read-only). A volume of its own: the backups stay out of the app.
+      - mtm_backup_status:/backup-status
+    # Bucket listings, tool errors and a restore's identity, in memory.
+    tmpfs:
+      - /tmp
+    depends_on:
+      # `mtm_backup` is a role `migrate` creates, and the daemon takes its first
+      # dump as soon as it starts with no heartbeat behind it — on the evening
+      # the stack first comes up, that is before the role exists. Waiting here
+      # is the difference between a first backup and a failed run that fires the
+      # dead-man switch and then sleeps for an hour.
+      migrate:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      storage:
+        condition: service_healthy
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 256
+
+  # The same image, for `docker/restore.sh` only: never started by `up`.
+  #
+  # A restore writes, which the backup service must not be able to do: it
+  # loads the dump as the schema owner into an empty database and puts objects
+  # back into the bucket. So the owner's password lives here, in a service that
+  # runs for the length of a restore and is removed afterwards.
+  restore:
+    <<: *hardening
+    build:
+      context: .
+      target: backup
+    profiles: ["restore"]
+    env_file:
+      - path: ./backup.env
+        required: false
+    read_only: true
+    environment:
+      <<: *backup-environment
+      PGUSER: mtm
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      # A restore writes objects back. The nightly service may hold a
+      # read-only principal; this one always uses the root key.
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:?set STORAGE_ACCESS_KEY}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:?set STORAGE_SECRET_KEY}
+    volumes: *backup-volumes
+    tmpfs:
+      - /tmp
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 256
+
+volumes:
+  mtm_pgdata:
+  mtm_objects:
+  mtm_backup_status:

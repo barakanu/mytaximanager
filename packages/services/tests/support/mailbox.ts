@@ -19,9 +19,9 @@ export class Mailbox {
   refused = new Set<string>();
 
   transport() {
-    // In-memory fake: no network, no clear-text protocol.
+    // In-memory fake: no network. S5332 maps createTransport to clear-text HTTP.
+    // NOSONAR typescript:S5332
     return nodemailer.createTransport<{ messageId: string }>({
-      // NOSONAR — in-memory test transport
       name: "test-mailbox",
       version: "1",
       send: (mail, callback) => {

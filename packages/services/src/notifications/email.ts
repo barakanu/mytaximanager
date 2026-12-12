@@ -76,9 +76,10 @@ function transporter(): Transporter<unknown> | null {
   const user = process.env.SMTP_USER;
   const pass = process.env.SMTP_PASSWORD;
 
-  // SMTP with TLS via `secure` / `requireTLS` from smtpTransportOptions — not HTTP.
+  // Nodemailer's factory is flagged as clear-text HTTP (S5332); the options
+  // always set `secure` or `requireTLS` (see smtpTransportOptions).
+  // NOSONAR typescript:S5332 — SMTP with TLS, not HTTP
   cached = nodemailer.createTransport({
-    // NOSONAR — SMTP (secure/requireTLS), not HTTP
     ...options,
     ...(user && pass ? { auth: { user, pass } } : {}),
     connectionTimeout: SMTP_TIMEOUT_MS,

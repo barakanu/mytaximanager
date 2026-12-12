@@ -1,8 +1,11 @@
 "use client";
 
 import { useFormatter, useTranslations } from "next-intl";
-import type { StorageDurability } from "@/lib/offline/storage-persistence";
+import { Button } from "@/components/ui/button";
+import { acceptInstallOffer } from "@/lib/offline/install-offer";
 import { STALE_QUEUE_MS } from "@/lib/offline/queue-age";
+import type { StorageDurability } from "@/lib/offline/storage-persistence";
+import { useInstallOffer } from "@/lib/offline/use-install-offer";
 
 /**
  * Plain-language notices when waiting entries are at risk: storage that the
@@ -10,6 +13,9 @@ import { STALE_QUEUE_MS } from "@/lib/offline/queue-age";
  *
  * Drawn inside the sync panel and under "on this device", never as a second
  * badge — the badge's priority order stays about the network and refusals.
+ * When Chromium still holds an install offer, best-effort storage gets an
+ * Install button here even if the layout banner was dismissed: installed apps
+ * keep storage more reliably on the phones this product is for.
  */
 export function QueueWarnings({
   durability,
@@ -24,6 +30,7 @@ export function QueueWarnings({
 }) {
   const t = useTranslations("sync");
   const format = useFormatter();
+  const offer = useInstallOffer();
   if (pending === 0) return null;
 
   const notices: { readonly testId: string; readonly text: string }[] = [];
@@ -46,7 +53,8 @@ export function QueueWarnings({
     });
   }
 
-  if (notices.length === 0) return null;
+  const showInstall = durability === "best-effort" && offer !== null;
+  if (notices.length === 0 && !showInstall) return null;
 
   return (
     <div className="mt-2 flex flex-col gap-2">
@@ -55,6 +63,19 @@ export function QueueWarnings({
           {notice.text}
         </p>
       ))}
+      {showInstall ? (
+        <div className="flex justify-end">
+          <Button
+            size="sm"
+            data-testid="sync-install"
+            onClick={() => {
+              void acceptInstallOffer();
+            }}
+          >
+            {t("install")}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

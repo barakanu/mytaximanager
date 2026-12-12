@@ -20,6 +20,7 @@ public tree.
 ### Added
 
 - The signed-in app asks the browser for persistent storage for the on-device queue, and the sync panel (and "on this device") warn when storage stays best-effort or when an entry has waited a full day without leaving.
+- When waiting entries sit on best-effort storage and Chromium still holds an install offer, the sync panel offers Install even after the layout banner was dismissed — an installed app keeps that storage more reliably.
 
 ### Fixed
 

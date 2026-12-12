@@ -72,7 +72,7 @@ function isClientModule(path) {
   } catch {
     return false;
   }
-  const fingerprint = createHash("sha1").update(source).digest("hex");
+  const fingerprint = createHash("sha256").update(source).digest("hex");
   const known = clientModules.get(path);
   if (known?.fingerprint === fingerprint) return known.client;
   const client = USE_CLIENT.test(source);

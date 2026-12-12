@@ -25,6 +25,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
+import { resolveTool } from "./lib/resolve-tool.mjs";
 import { runMain } from "./lib/run-main.mjs";
 
 /**
@@ -241,14 +242,17 @@ function filesToCheck(argv, repoRoot) {
   if (argv.length > 0) {
     return argv.map((path) => resolve(repoRoot, path));
   }
-  return execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "utf8" })
+  return execFileSync(resolveTool("git"), ["ls-files", "-z"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  })
     .split("\0")
     .filter(Boolean)
     .map((path) => resolve(repoRoot, path));
 }
 
 function main(args) {
-  const repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+  const repoRoot = execFileSync(resolveTool("git"), ["rev-parse", "--show-toplevel"], {
     encoding: "utf8",
   }).trim();
 

@@ -48,7 +48,7 @@ from_remote=0
 start=0
 compose_args=()
 
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
   case $1 in
     --identity)
       identities+=("${2:?--identity needs a path}")
@@ -98,12 +98,12 @@ compose() {
   docker compose ${compose_args[@]+"${compose_args[@]}"} "$@"
 }
 
-if [ "${#identities[@]}" -eq 0 ]; then
+if [[ "${#identities[@]}" -eq 0 ]]; then
   echo "restore: --identity must name at least one age identity file" >&2
   exit 64
 fi
 for identity in "${identities[@]}"; do
-  if [ ! -r "$identity" ]; then
+  if [[ ! -r "$identity" ]]; then
     echo "restore: cannot read the identity file $identity" >&2
     exit 64
   fi
@@ -133,7 +133,7 @@ compose stop backup
 say "Starting the database and the object store"
 compose up --detach --wait db storage
 
-if [ "$from_remote" -eq 1 ]; then
+if [[ "$from_remote" -eq 1 ]]; then
   say "Copying the off-site backups into the backup directory"
   compose run --rm --no-deps restore fetch
 fi
@@ -146,7 +146,7 @@ identity_stream | compose run --rm --no-deps -T \
 say "Migrating and granting the application and backup roles"
 compose run --rm --no-deps migrate
 
-if [ "$start" -eq 1 ]; then
+if [[ "$start" -eq 1 ]]; then
   say "Starting the stack"
   compose up --detach
 else

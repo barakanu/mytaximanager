@@ -15,6 +15,7 @@ import { cloneDisposableDatabases } from "../packages/database/src/owner/clone-d
 import { loadCheckoutEnv } from "../packages/database/src/owner/env.ts";
 import { applyE2eEnvOverrides } from "./e2e-env.ts";
 import { e2eBasePort, e2eOrigin, e2eWorkerUrls } from "./e2e-workers.ts";
+import { resolveTool } from "./lib/resolve-tool.ts";
 import { endToEndWorkers } from "./suite-workers.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -36,12 +37,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const workers = endToEndWorkers();
 
   if (!process.env.PLAYWRIGHT_SKIP_BUILD) {
-    const build = spawnSync("pnpm", ["--filter", "@mtm/web", "run", "build"], {
+    const build = spawnSync(resolveTool("pnpm"), ["--filter", "@mtm/web", "run", "build"], {
       cwd: repoRoot,
       stdio: "inherit",
     });
     if (build.status !== 0) throw new Error("next build failed for the end-to-end suite");
-    const assemble = spawnSync("sh", ["scripts/assemble-standalone.sh"], {
+    const assemble = spawnSync("/bin/sh", [join(repoRoot, "scripts/assemble-standalone.sh")], {
       cwd: repoRoot,
       stdio: "inherit",
     });
@@ -91,7 +92,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       }
 
       const pair = e2eWorkerUrls(process.env, index);
-      const child = spawn("node", [serverJs], {
+      const child = spawn(process.execPath, [serverJs], {
         cwd: repoRoot,
         env: {
           ...process.env,

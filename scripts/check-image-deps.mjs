@@ -29,6 +29,7 @@ import { readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml, parseDocument } from "yaml";
+import { resolveTool } from "./lib/resolve-tool.mjs";
 import { runMain } from "./lib/run-main.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -68,7 +69,9 @@ function workspacePins(workspaceYaml) {
 
 /** The version a lockfile entry resolved to, without the peers pnpm writes after it. */
 function resolved(version) {
-  return typeof version === "string" ? version.replace(/\(.*$/, "") : undefined;
+  if (typeof version !== "string") return undefined;
+  const cut = version.indexOf("(");
+  return cut === -1 ? version : version.slice(0, cut);
 }
 
 /** Every version of `name` a pnpm lockfile holds, from its `packages` keys. */
@@ -200,7 +203,7 @@ function main(args) {
         else settings.deleteIn(["overrides", name]);
       }
       writeFileSync(settingsPath, String(settings));
-      execFileSync("pnpm", ["install", "--lockfile-only"], {
+      execFileSync(resolveTool("pnpm"), ["install", "--lockfile-only"], {
         cwd: join(root, dir),
         stdio: "inherit",
       });

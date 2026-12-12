@@ -18,7 +18,7 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 targets=("$@")
-if [ ${#targets[@]} -eq 0 ]; then
+if [[ ${#targets[@]} -eq 0 ]]; then
   targets=(runner worker migrate backup)
 fi
 

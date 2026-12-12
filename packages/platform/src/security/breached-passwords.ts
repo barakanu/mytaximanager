@@ -28,7 +28,11 @@ export interface BreachedPasswordLookup {
 }
 
 function sha1HexUpper(password: string): string {
-  return createHash("sha1").update(password, "utf8").digest("hex").toUpperCase();
+  // HIBP Passwords range API requires SHA-1; only the 5-char prefix is sent.
+  return createHash("sha1") // NOSONAR typescript:S4790 — protocol mandate, not password storage
+    .update(password, "utf8")
+    .digest("hex")
+    .toUpperCase();
 }
 
 function rangeInBody(body: string, suffix: string): boolean {

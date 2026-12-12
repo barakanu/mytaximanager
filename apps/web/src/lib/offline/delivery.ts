@@ -341,7 +341,9 @@ export function deliveryQueue<Row extends QueuedRow, Done extends { readonly sta
       const nextAttemptAt = found.blocked
         ? null
         : nextAttemptAmong(
-            left.filter((row) => row.rejectedReasonKey == null).map(earliestAttemptAt),
+            left
+              .filter((row) => row.rejectedReasonKey == null)
+              .map((row) => earliestAttemptAt(row)),
           );
       return {
         sent,

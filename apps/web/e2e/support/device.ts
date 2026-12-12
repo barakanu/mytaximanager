@@ -17,7 +17,7 @@ function countQueued(page: Page): Promise<number> {
     if (!(await indexedDB.databases()).some((db) => db.name === "mytaximanager")) return 0;
     return new Promise<number>((resolve, reject) => {
       const opening = indexedDB.open("mytaximanager");
-      opening.onerror = () => reject(opening.error);
+      opening.onerror = () => reject(opening.error ?? new Error("indexedDB open failed"));
       opening.onsuccess = () => {
         const database = opening.result;
         const stores = ["pending", "pendingAttachments"].filter((name) =>
@@ -34,7 +34,8 @@ function countQueued(page: Page): Promise<number> {
           database.close();
           resolve(counts.reduce((total, request) => total + request.result, 0));
         };
-        transaction.onerror = () => reject(transaction.error);
+        transaction.onerror = () =>
+          reject(transaction.error ?? new Error("indexedDB transaction failed"));
       };
     });
   });

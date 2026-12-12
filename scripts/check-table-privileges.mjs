@@ -38,7 +38,7 @@ export function schemaTables(schema) {
     const mapped = /@@map\("([^"]+)"\)/.exec(match[2]);
     names.add(mapped ? mapped[1] : match[1]);
   }
-  return [...names].sort();
+  return [...names].sort((a, b) => a.localeCompare(b));
 }
 
 /**
@@ -68,20 +68,25 @@ export function privilegeTableNames(source) {
   if (end < 0) throw new Error("TABLE_PRIVILEGES body is unclosed");
   const body = source.slice(brace + 1, end);
   const names = new Set();
-  for (const match of body.matchAll(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:/gm)) {
-    names.add(match[1]);
+  for (const line of body.split("\n")) {
+    const trimmed = line.trimStart();
+    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
+    const name = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:/);
+    if (name) names.add(name[1]);
   }
-  return [...names].sort();
+  return [...names].sort((a, b) => a.localeCompare(b));
 }
 
 /** Problems when the schema and the map disagree; empty when they match. */
 export function problemsWith(schema, provisionSource) {
   const declared = new Set(schemaTables(schema));
   const privileged = new Set(privilegeTableNames(provisionSource));
-  const missing = [...declared].filter((name) => !privileged.has(name)).sort();
+  const missing = [...declared]
+    .filter((name) => !privileged.has(name))
+    .sort((a, b) => a.localeCompare(b));
   const unknown = [...privileged]
     .filter((name) => !declared.has(name) && !TABLES_WITHOUT_A_MODEL.has(name))
-    .sort();
+    .sort((a, b) => a.localeCompare(b));
   const problems = [];
   if (missing.length > 0) {
     problems.push(

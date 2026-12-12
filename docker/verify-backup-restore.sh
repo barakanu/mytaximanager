@@ -103,10 +103,10 @@ fail() {
 
 teardown() {
   local status=$?
-  if [ "$status" -ne 0 ]; then
+  if [[ "$status" -ne 0 ]]; then
     dc logs --no-color --tail 100 backup db storage 2>/dev/null || true
   fi
-  if [ "$keep" -eq 1 ]; then
+  if [[ "$keep" -eq 1 ]]; then
     echo "Kept: compose project $project, network $edge_network, work directory $work"
   else
     dc down --volumes --remove-orphans >/dev/null 2>&1 || true
@@ -163,9 +163,9 @@ health_of_backup() {
 
 wait_for_health() {
   local wanted=$1 tries=0
-  until [ "$(health_of_backup)" = "$wanted" ]; do
+  until [[ "$(health_of_backup)" = "$wanted" ]]; do
     tries=$((tries + 1))
-    [ "$tries" -lt 60 ] || fail "backup container never became $wanted (is $(health_of_backup))"
+    [[ "$tries" -lt 60 ]] || fail "backup container never became $wanted (is $(health_of_backup))"
     sleep 1
   done
 }
@@ -253,7 +253,7 @@ write_env age1placeholder
 docker network inspect "$edge_network" >/dev/null 2>&1 ||
   docker network create "$edge_network" >/dev/null
 
-if [ "$build" -eq 1 ]; then
+if [[ "$build" -eq 1 ]]; then
   step "Building the migrate and backup images"
   dc build migrate backup
 fi
@@ -300,7 +300,7 @@ SELECT gen_random_uuid(), o."fleetId", 'MAINTENANCE_FUND', -4000, (now() AT TIME
   FROM users u, operations o;
 SQL
 entries=$(psql_owner -c 'SELECT count(*) FROM ledger_entries')
-[ "$entries" = 2 ] || fail "seeded ledger holds $entries entries, expected 2"
+[[ "$entries" = 2 ]] || fail "seeded ledger holds $entries entries, expected 2"
 
 day=$(date -u +%Y-%m-%d)
 today=$(date -u +%Y%m%d)
@@ -333,7 +333,7 @@ as_backup_role() {
   dc exec -T -e PGPASSWORD="$backup_password" db \
     psql -X -q -h 127.0.0.1 -U mtm_backup -d mytaximanager -At -v ON_ERROR_STOP=1 -c "$1"
 }
-[ "$(as_backup_role 'SELECT count(*) FROM ledger_entries')" = 2 ] || fail "the backup role cannot read the ledger"
+[[ "$(as_backup_role 'SELECT count(*) FROM ledger_entries')" = 2 ]] || fail "the backup role cannot read the ledger"
 # A table the application may update, so only a missing grant can refuse it.
 if as_backup_role 'SET default_transaction_read_only = off; UPDATE users SET name = name' 2>/dev/null; then
   fail "the backup role may update rows"
@@ -456,8 +456,8 @@ dc stop db >/dev/null
 if backup once; then
   fail "a backup run with the database down reported success"
 fi
-[ "$(count_dumps)" = "$before_dumps" ] || fail "a failed run changed the dumps ($before_dumps before, $(count_dumps) after)"
-[ "$(heartbeat)" = "$before_heartbeat" ] || fail "a failed run moved the heartbeat"
+[[ "$(count_dumps)" = "$before_dumps" ]] || fail "a failed run changed the dumps ($before_dumps before, $(count_dumps) after)"
+[[ "$(heartbeat)" = "$before_heartbeat" ]] || fail "a failed run moved the heartbeat"
 in_backup "test -z \"\$(find /backups -name '*.tmp')\"" || fail "a failed run left a temporary file"
 pass "run failed, $before_dumps dumps untouched, no temporary file, heartbeat unmoved"
 dc up --detach --wait db
@@ -491,7 +491,7 @@ for attempt in 1 2; do
     fail "run $attempt over an emptied bucket reported success"
   fi
 done
-[ "$(count_dumps)" = $((guard_dumps + 1)) ] ||
+[[ "$(count_dumps)" = $((guard_dumps + 1)) ]] ||
   fail "failing runs piled up dumps ($guard_dumps before, $(count_dumps) after two)"
 in_backup "
   test \"\$(find /backups/objects -type f -name '*.age' | wc -l)\" -eq 2
@@ -513,7 +513,7 @@ pass "the image itself declares that healthcheck"
 stop_started=$(date +%s)
 dc stop backup >/dev/null 2>&1
 stop_seconds=$(($(date +%s) - stop_started))
-[ "$stop_seconds" -lt 8 ] || fail "the daemon took ${stop_seconds}s to stop: SIGTERM is not reaching it"
+[[ "$stop_seconds" -lt 8 ]] || fail "the daemon took ${stop_seconds}s to stop: SIGTERM is not reaching it"
 dc logs --no-color backup | grep -qF '"event":"backup.interrupted"' || fail "the daemon did not trap SIGTERM"
 pass "the daemon traps SIGTERM and stops in ${stop_seconds}s"
 
@@ -532,19 +532,19 @@ step "Checking the restore"
 snapshot >"$work/after.txt"
 diff -u "$work/before.txt" "$work/after.txt" || fail "restored tables differ from the originals"
 pass "$(wc -l <"$work/after.txt" | tr -d ' ') tables, every row identical (count and digest per table)"
-[ "$(psql_owner -c 'SELECT count(*) FROM ledger_entries')" = 2 ] || fail "ledger entries missing"
+[[ "$(psql_owner -c 'SELECT count(*) FROM ledger_entries')" = 2 ]] || fail "ledger entries missing"
 pass "ledger_entries: 2 rows"
 for pair in "photo:$key_photo:image/jpeg" "invoice:$key_invoice:application/pdf"; do
   IFS=: read -r name key type <<<"$pair"
   expected=$(sha256sum <"$work/objects/$name" | cut -d' ' -f1)
   actual=$(backup rclone cat "mtmstore:$bucket/$key" | sha256sum | cut -d' ' -f1)
-  [ "$expected" = "$actual" ] || fail "$name differs after restore"
+  [[ "$expected" = "$actual" ]] || fail "$name differs after restore"
   backup rclone lsjson --stat --metadata "mtmstore:$bucket/$key" | tr -d ' \t\n' |
     grep -qF "\"content-type\":\"$type\"" ||
     fail "$name lost its content type"
   pass "$name restored byte for byte ($(wc -c <"$work/objects/$name" | tr -d ' ') bytes, $type)"
 done
-[ -z "$(backup rclone lsf "mtmstore:$bucket/${key_erased%/*}/" --include "${key_erased##*/}")" ] ||
+[[ -z "$(backup rclone lsf "mtmstore:$bucket/${key_erased%/*}/" --include "${key_erased##*/}")" ]] ||
   fail "the erased object came back"
 pass "the erased object stayed erased"
 
@@ -555,7 +555,7 @@ as_app() {
   dc exec -T -e PGPASSWORD="$app_password" -e PGOPTIONS="-c app.fleet_id=$fleet" db \
     psql -X -q -h 127.0.0.1 -U mtm_app -d mytaximanager -At -v ON_ERROR_STOP=1 -c "$1"
 }
-[ "$(as_app 'SELECT count(*) FROM ledger_entries')" = 2 ] || fail "the application role cannot read the ledger"
+[[ "$(as_app 'SELECT count(*) FROM ledger_entries')" = 2 ]] || fail "the application role cannot read the ledger"
 if as_app 'TRUNCATE ledger_entries' 2>/dev/null; then fail "the application role may truncate the ledger"; fi
 if as_app 'UPDATE ledger_entries SET amount = amount + 1' 2>/dev/null; then
   fail "the restored ledger accepts an update"
@@ -568,7 +568,7 @@ in_backup "head -c 300 '/backups/objects/$key_photo.age' >/tmp/cut && cat /tmp/c
 if dc run --rm --no-deps -T --env AGE_IDENTITY_FILE=- restore restore --no-database <"$identity" 2>/dev/null; then
   fail "restoring a damaged object reported success"
 fi
-[ -z "$(backup rclone lsf "mtmstore:$bucket/${key_photo%/*}/" --include "${key_photo##*/}")" ] ||
+[[ -z "$(backup rclone lsf "mtmstore:$bucket/${key_photo%/*}/" --include "${key_photo##*/}")" ]] ||
   fail "the damaged object was left half-restored in the bucket"
 pass "the restore failed and removed what it had uploaded"
 

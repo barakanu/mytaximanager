@@ -73,7 +73,7 @@ export function httpEgressAllowlist(extraHosts: readonly string[] = []): string[
     const host = entry.trim().toLowerCase();
     if (host) hosts.add(host);
   }
-  return [...hosts].sort();
+  return [...hosts].sort((a, b) => a.localeCompare(b));
 }
 
 /**

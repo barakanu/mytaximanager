@@ -147,7 +147,11 @@ function idIn<Key>(ids: ReadonlyMap<Key, string>, key: Key): string {
 // Empty books start on the day their terms were written, and the history is
 // months older: the first day moves back to its earliest day first, from the
 // front door Settings uses, or every entry before today would be refused.
-const firstDay = plannedDays(plan).reduce((earliest, day) => (day < earliest ? day : earliest));
+const days = plannedDays(plan);
+if (days.length === 0) {
+  throw new Error("The demo plan names no days");
+}
+const firstDay = days.reduce((earliest, day) => (day < earliest ? day : earliest), days[0]!);
 await write({ activityStartsOn: firstDay }, () =>
   services.updateActivityStart(
     { activityStartsOn: firstDay, reason: "Demonstration books: the history starts here" },

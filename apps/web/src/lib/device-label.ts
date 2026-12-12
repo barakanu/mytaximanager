@@ -27,7 +27,8 @@ const BROWSERS: readonly { readonly name: string; readonly pattern: RegExp }[] =
   { name: "Samsung Internet", pattern: /\bSamsungBrowser\// },
   { name: "Firefox", pattern: /\bFirefox\/|\bFxiOS\// },
   { name: "Chrome", pattern: /\bChrome\/|\bCriOS\// },
-  { name: "Safari", pattern: /\bVersion\/[\d.]+.*\bSafari\// },
+  // Chrome/CriOS already matched above; remaining Safari/ is Apple's browser.
+  { name: "Safari", pattern: /\bSafari\// },
 ];
 
 /** Platforms, with the tablet before the phone that its string also names. */

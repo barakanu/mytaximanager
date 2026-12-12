@@ -92,7 +92,7 @@ interface MovementLeg {
 function movementFact(legs: readonly MovementLeg[]): string {
   return legs
     .map((leg) => `${leg.kind}:${leg.account}:${leg.amount}:${leg.date}`)
-    .sort()
+    .sort((a, b) => a.localeCompare(b))
     .join("|");
 }
 

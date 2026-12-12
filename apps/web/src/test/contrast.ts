@@ -20,8 +20,9 @@ export interface Rgba {
   readonly alpha: number;
 }
 
+// Digit runs are bounded; no nested `*`/`+` that can backtrack into each other.
 const OKLCH =
-  /^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)(?:deg)?\s*(?:\/\s*([\d.]+)(%?))?\s*\)$/i;
+  /^oklch\(\s*(\d+(?:\.\d+)?)(%?)\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)(?:deg)?(?:\s*\/\s*(\d+(?:\.\d+)?)(%?))?\s*\)$/i;
 const HEX = /^#([0-9a-f]{6})$/i;
 
 /** Parses `oklch(L C h [/ a])` or `#rrggbb` into linear sRGB, clipped to the gamut. */
@@ -101,8 +102,14 @@ export function tokensIn(stylesheet: string, selector: string): Record<string, s
   }
   const body = css.slice(open + 1, end);
   const tokens: Record<string, string> = {};
-  for (const declaration of body.matchAll(/--color-([a-z0-9-]+)\s*:\s*([^;]+);/g)) {
-    tokens[declaration[1]!] = declaration[2]!.trim();
+  for (const line of body.split(";")) {
+    const colon = line.indexOf(":");
+    if (colon < 0) continue;
+    const property = line.slice(0, colon).trim();
+    if (!property.startsWith("--color-")) continue;
+    const name = property.slice("--color-".length);
+    if (!/^[a-z0-9-]+$/.test(name)) continue;
+    tokens[name] = line.slice(colon + 1).trim();
   }
   return tokens;
 }

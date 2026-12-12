@@ -16,6 +16,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Client } from "pg";
+import { resolveTool } from "../../../scripts/lib/resolve-tool";
 // The repository's single source of truth for "which database may be emptied",
 // shared with packages/services/vitest.config.ts and tested by `pnpm test:tooling`.
 import {
@@ -131,7 +132,7 @@ async function rebuildIfHistoryWasRewritten(): Promise<void> {
 /** The same migration path production takes, aimed at the test database. */
 function migrate(): void {
   console.info(`· migrating ${redact(testOwnerUrl)}`);
-  const result = spawnSync("pnpm", ["run", "migrate:deploy"], {
+  const result = spawnSync(resolveTool("pnpm"), ["run", "migrate:deploy"], {
     cwd: fileURLToPath(new URL("..", import.meta.url)),
     stdio: "inherit",
     env: { ...process.env, DATABASE_URL: testAppUrl, DATABASE_ADMIN_URL: testOwnerUrl },

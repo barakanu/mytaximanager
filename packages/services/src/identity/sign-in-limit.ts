@@ -244,7 +244,10 @@ async function reserve(
 
   const verdict = reserved
     .map((entry) => entry.verdict)
-    .reduce((stricter, next) => combineVerdicts(stricter, next));
+    .reduce((stricter, next) => combineVerdicts(stricter, next), {
+      allowed: true,
+      retryAfterMinutes: 0,
+    });
   const counted = reserved.filter((entry) => entry.verdict.allowed).map((entry) => entry.window);
   const attemptsInWindow = reserved[0]?.attempts ?? 0;
 

@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import type { Page } from "@playwright/test";
+import { resolveTool } from "../../../../scripts/lib/resolve-tool";
 
 /**
  * The object store the photographs go to, as a spec finds it.
@@ -47,7 +48,7 @@ function bucketAnswers(): boolean {
   if (!bucket || !accessKey || !secretKey || !STORAGE_ENDPOINT) return false;
 
   const result = spawnSync(
-    "curl",
+    resolveTool("curl"),
     [
       "-sS",
       "-o",

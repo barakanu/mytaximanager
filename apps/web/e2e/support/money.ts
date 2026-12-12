@@ -17,6 +17,11 @@ export function money(amount: number, options: MoneyFormatOptions = {}): string 
  */
 export function figurePattern(text: string): RegExp {
   const digits = text.replace(/\D/g, "");
-  const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, "\\s?");
+  // Build `\s?` between thousands groups without a nested quantifier regex.
+  const parts: string[] = [];
+  for (let index = digits.length; index > 0; index -= 3) {
+    parts.unshift(digits.slice(Math.max(0, index - 3), index));
+  }
+  const grouped = parts.join("\\s?");
   return new RegExp(`(^|\\D)${grouped}(\\D|$)`);
 }

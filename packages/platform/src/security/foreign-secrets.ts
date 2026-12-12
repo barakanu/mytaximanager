@@ -49,7 +49,7 @@ export function foreignSecretsIn(
         FOREIGN_SECRET_PREFIXES.some((prefix) => name.startsWith(prefix)),
     )
     .filter((name) => (environment[name] ?? "") !== "")
-    .sort();
+    .sort((a, b) => a.localeCompare(b));
 }
 
 export class ForeignSecretsPresent extends Error {

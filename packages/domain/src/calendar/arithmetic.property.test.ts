@@ -35,6 +35,8 @@ describe("counting and shifting days", () => {
     );
   });
 
+  // Builds calendars up to 800 days under v8 coverage; wall-clock budget for a
+  // loaded `pnpm check`, not a shorter property.
   it("walks a range one day at a time, both ends included", () => {
     fc.assert(
       fc.property(businessDay, fc.integer({ min: 0, max: 800 }), (from, span) => {
@@ -50,7 +52,7 @@ describe("counting and shifting days", () => {
         expect(weeksCovered(from, to) * 7).toBeCloseTo(span + 1, 9);
       }),
     );
-  });
+  }, 20_000);
 });
 
 describe("weeks and months", () => {

@@ -27,7 +27,10 @@ import {
  */
 
 function origin(): string {
-  return (process.env.APP_URL ?? "").replace(/\/+$/, "");
+  const base = process.env.APP_URL ?? "";
+  let end = base.length;
+  while (end > 0 && base.charAt(end - 1) === "/") end -= 1;
+  return base.slice(0, end);
 }
 
 /** Makes a link offering a role. The link is handed back once; only its digest is kept. */

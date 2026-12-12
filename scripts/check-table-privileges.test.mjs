@@ -33,7 +33,7 @@ model Task {
   id String
 }
 `;
-    assert.deepEqual(schemaTables(unmapped), ["Task", "expenses", "revenues"]);
+    assert.deepEqual(schemaTables(unmapped), ["expenses", "revenues", "Task"]);
   });
 });
 

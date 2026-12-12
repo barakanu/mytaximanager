@@ -137,7 +137,7 @@ export function formatMoneyRuns(
       const gap = before?.type === "literal" && /^\s+$/.test(before.value);
       // A whitespace literal that led into the currency was swallowed into
       // the figure a step ago; take it back out.
-      if (gap) figure = figure.replace(/\s+$/, "");
+      if (gap) figure = figure.trimEnd();
       closeFigure();
       runs.push({ kind: "currency", text: part.value, gap });
       continue;

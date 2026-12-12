@@ -7,9 +7,22 @@
  * CI, git or `GITHUB_SHA` fill it in when the flag is unset.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { accessSync, constants, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+/** Absolute git binary from fixed dirs only (Sonar S4036). */
+function gitBinary(): string {
+  for (const candidate of ["/usr/bin/git", "/usr/local/bin/git", "/opt/homebrew/bin/git"]) {
+    try {
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      // try next
+    }
+  }
+  throw new Error("git not found on the fixed tool path");
+}
 
 export type ResolvedBuildInfo = {
   version: string;
@@ -36,7 +49,7 @@ function readManifest(): Manifest {
 
 function commitFromGit(): string | null {
   try {
-    return execFileSync("git", ["rev-parse", "HEAD"], {
+    return execFileSync(gitBinary(), ["rev-parse", "HEAD"], {
       cwd: repoRoot,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],

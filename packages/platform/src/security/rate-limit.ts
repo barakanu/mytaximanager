@@ -207,7 +207,7 @@ function expandIPv6(address: string): string[] | null {
   const missing = 8 - head.length - tail.length;
   if (missing < 0 || (halves.length === 1 && missing !== 0)) return null;
   const groups = [...head, ...Array<string>(halves.length === 2 ? missing : 0).fill("0"), ...tail];
-  return groups.map((group) => parseInt(group, 16).toString(16));
+  return groups.map((group) => Number.parseInt(group, 16).toString(16));
 }
 
 /** The verdict on an attempt the window already counts. */

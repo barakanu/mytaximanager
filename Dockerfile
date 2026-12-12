@@ -31,7 +31,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # Installed with npm: the Node image has shipped no
 # corepack since Node 25.
 FROM node AS base
-RUN npm install --global pnpm@12.16.1
+RUN npm install --global --ignore-scripts pnpm@12.16.1
 
 # ---------------------------------------------------------------------------
 # Dependency fetch — the lockfile and the catalog and overrides it was resolved
@@ -61,7 +61,10 @@ COPY packages/services/package.json ./packages/services/
 COPY packages/tsconfig/package.json ./packages/tsconfig/
 # Skip husky in the image; there is no .git and no commit hooks to install.
 ENV HUSKY=0
-RUN pnpm install --frozen-lockfile --offline
+# Lifecycle scripts are allowBuilds-gated in pnpm-workspace.yaml; --ignore-scripts
+# then an explicit rebuild runs only the packages that list needs to compile.
+RUN pnpm install --frozen-lockfile --offline --ignore-scripts \
+  && pnpm rebuild @prisma/client @prisma/engines prisma sharp @tailwindcss/oxide esbuild
 
 # ---------------------------------------------------------------------------
 # Build web standalone and worker bundle.
@@ -203,7 +206,7 @@ COPY apps/worker/docker/package.json apps/worker/docker/pnpm-lock.yaml apps/work
 # Install scripts are opt-in here as they are in the workspace: the project's
 # `allowBuilds` allows none, and pnpm stops on a dependency that has a script
 # and no line there.
-RUN pnpm install --frozen-lockfile --prod
+RUN pnpm install --frozen-lockfile --prod --ignore-scripts
 
 # ---------------------------------------------------------------------------
 # Worker — bundled ESM + the handful of native/runtime packages it needs.
@@ -235,7 +238,8 @@ COPY packages/database/docker/package.json packages/database/docker/pnpm-lock.ya
 # `docker/migrate-entrypoint.sh` spawns, and it downloads with
 # `failSilent: true` — so the binary is checked here, at build, rather than
 # discovered missing during a migration.
-RUN pnpm install --frozen-lockfile --prod \
+RUN pnpm install --frozen-lockfile --prod --ignore-scripts \
+  && pnpm rebuild @prisma/client @prisma/engines prisma \
   && ls node_modules/@prisma/engines/schema-engine-* >/dev/null
 
 # ---------------------------------------------------------------------------

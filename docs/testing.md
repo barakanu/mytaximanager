@@ -47,13 +47,13 @@ addition or a dropped branch fails `pnpm check`.
 
 ## Non-functional tests
 
-| Kind                               | In this repository                                                                                                                                  |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Accessibility                      | oxlint's `jsx-a11y` rules; `@axe-core/playwright` on strategic journeys; `e2e/touch-targets.spec.ts` (44 px).                                       |
-| Security                           | `@mtm/platform/security` unit tests and floors; tooling tests that hold compose and Dockerfiles; CodeQL in CI. Not a penetration suite in this tree |
-| Compatibility                      | Playwright's `phone` project for the daily-entry, offline-queue and week journeys. Other browsers and OS matrices are not run here                  |
-| Performance / load / stress / soak | Not in this repository. One fleet, few concurrent writers; endurance and capacity belong with the operator until a measured need lands              |
-| Usability                          | Human. Not automated here                                                                                                                           |
+| Kind                               | In this repository                                                                                                                                                             |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Accessibility                      | oxlint's `jsx-a11y` rules; `@axe-core/playwright` on strategic journeys; `e2e/touch-targets.spec.ts` (44 px).                                                                  |
+| Security                           | `@mtm/platform/security` unit tests and floors; tooling tests that hold compose and Dockerfiles; CodeQL in CI. Not a penetration suite in this tree                            |
+| Compatibility                      | Playwright's `phone` project for the daily-entry, offline-queue and week journeys (including a day-old queued entry's notice). Other browsers and OS matrices are not run here |
+| Performance / load / stress / soak | Not in this repository. One fleet, few concurrent writers; endurance and capacity belong with the operator until a measured need lands                                         |
+| Usability                          | Human. Not automated here                                                                                                                                                      |
 
 ## Gates
 

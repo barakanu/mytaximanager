@@ -7,8 +7,11 @@ import { EVERY_QUEUED_KIND, documentedKind } from "@mtm/domain/offline/describe"
 import { ownedBy } from "@mtm/domain/offline/owner";
 import { Badge } from "@/components/ui/badge";
 import { PendingRow, RefusedRow } from "@/features/offline/queue-items";
+import { QueueWarnings } from "@/features/offline/queue-warnings";
 import { type QueueRow, entryRow, photoRow } from "@/lib/offline/queue-view";
+import { oldestPendingQueuedAt } from "@/lib/offline/queue-age";
 import { useDeviceQueue } from "@/lib/offline/use-device-queue";
+import { useStorageDurability } from "@/lib/offline/use-storage-durability";
 import { insetClass } from "@/components/ui/inset";
 import { cn } from "@/lib/cn";
 import { discardRefusal, retryRefusal } from "@/lib/offline/refusals";
@@ -71,11 +74,13 @@ export function OnThisDevice({
   const t = useTranslations();
   const titleId = useId();
   const kindsKey = [...kinds].sort((a, b) => a.localeCompare(b)).join(",");
+  const durability = useStorageDurability();
 
   // Read from the one live query every queue screen shares; the rows are
   // built as the sync badge builds them, so the same entry reads the same in
   // both places.
   const device = useDeviceQueue();
+  const oldestQueuedAt = oldestPendingQueuedAt(device.entries, device.photos, ownerId);
   const rows = useMemo((): readonly QueueRow[] => {
     const wanted = new Set(kindsKey.split(","));
     const now = Date.now();
@@ -114,6 +119,11 @@ export function OnThisDevice({
             {t("sync.onThisDevice")}
           </h2>
           <p className="text-ink-faint mt-1 text-xs">{t("sync.onThisDeviceHelp")}</p>
+          <QueueWarnings
+            durability={durability}
+            oldestQueuedAt={oldestQueuedAt}
+            pending={rows.length}
+          />
         </div>
         <Badge tone="info" icon="offline">
           {t("sync.pending", { count: rows.length })}

@@ -32,6 +32,8 @@ export interface PendingPhoto {
   readonly sizeBytes: number;
   /** As the device kept it: see `PendingAttachment.day`. */
   readonly day: string;
+  /** When it was written to the device; used to spot a queue that has aged. */
+  readonly queuedAt: number;
   readonly refused: boolean;
   /** Why, when it was: the catalogue key and the arguments its message needs. */
   readonly reasonKey?: string;
@@ -186,6 +188,7 @@ function summarise(row: PendingAttachment): PendingPhoto {
     contentType: row.contentType,
     sizeBytes: row.sizeBytes ?? row.blob.size,
     day: row.day,
+    queuedAt: row.queuedAt,
     refused: row.rejectedReasonKey != null,
     ...(row.rejectedReasonKey == null ? {} : { reasonKey: row.rejectedReasonKey }),
     ...(row.rejectedParams ? { reasonParams: row.rejectedParams } : {}),

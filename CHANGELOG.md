@@ -17,6 +17,10 @@ public tree.
 
 ## [Unreleased]
 
+### Added
+
+- The signed-in app asks the browser for persistent storage for the on-device queue, and the sync panel (and "on this device") warn when storage stays best-effort or when an entry has waited a full day without leaving.
+
 ### Fixed
 
 - SonarCloud reliability and security findings: string sorts use an explicit compare function, `reduce` calls carry an initial value, host tools are resolved to absolute paths before `spawn`/`execFile`, Docker package installs use `--ignore-scripts` with an explicit rebuild of allowed native packages, and historical Prisma migrations are excluded from Automatic Analysis so PostgreSQL SQL is not scored as PL/SQL.

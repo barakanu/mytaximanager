@@ -1558,6 +1558,8 @@
     "openDay": "Open the day",
     "onThisDevice": "On this device",
     "onThisDeviceHelp": "Not received by the server yet. Do not enter them again: they go up as soon as the network allows.",
+    "storageNotPersistent": "This browser may clear waiting entries if storage runs low. Install the app or keep it open until they send.",
+    "waitingTooLong": "The oldest entry has been waiting {duration}. Open the app on a network so it can leave.",
     "stateHeld": "Can still be undone",
     "stateWaiting": "Waiting to send",
     "stateRefused": "Refused",

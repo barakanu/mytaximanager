@@ -1558,6 +1558,8 @@
     "openDay": "Ouvrir la journée",
     "onThisDevice": "Sur cet appareil",
     "onThisDeviceHelp": "Pas encore reçu par le serveur. Ne les saisissez pas une seconde fois : elles partent dès que le réseau le permet.",
+    "storageNotPersistent": "Ce navigateur peut effacer les écritures en attente si l’espace manque. Installez l’application ou gardez-la ouverte jusqu’à leur envoi.",
+    "waitingTooLong": "La plus ancienne écriture attend depuis {duration}. Ouvrez l’application avec un réseau pour qu’elle parte.",
     "stateHeld": "Reprise possible",
     "stateWaiting": "En attente d’envoi",
     "stateRefused": "Refusée",

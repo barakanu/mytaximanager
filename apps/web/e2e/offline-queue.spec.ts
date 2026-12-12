@@ -441,6 +441,68 @@ test("a partner's day, which is only read, is not kept for a start with no netwo
   await expect(page.getByTestId("read-only-day")).toHaveCount(0);
 });
 
+test("a waiting entry that has sat a full day is named in the sync panel", async ({ page }) => {
+  await signIn(page, MANAGER.identifier);
+  await page.goto("/today");
+  await readyToRecord(page);
+
+  const { account } = await page.evaluate(async () => {
+    const response = await fetch("/api/privacy/export?kind=user&id=self");
+    if (!response.ok) throw new Error(`export answered ${response.status}`);
+    return (await response.json()) as { account: { id: string } };
+  });
+
+  await expect
+    .poll(() =>
+      page.evaluate(async () =>
+        (await indexedDB.databases()).some((db) => db.name === "mytaximanager"),
+      ),
+    )
+    .toBe(true);
+
+  // Written as the queue would have left it yesterday: still waiting, never sent.
+  const dayAgo = Date.now() - 25 * 60 * 60 * 1000;
+  await page.evaluate(
+    ({ ownerId, queuedAt }) =>
+      new Promise<void>((resolve, reject) => {
+        const opening = indexedDB.open("mytaximanager");
+        opening.onerror = () => reject(opening.error);
+        opening.onsuccess = () => {
+          const id = crypto.randomUUID();
+          const transaction = opening.result.transaction("pending", "readwrite");
+          transaction.objectStore("pending").put({
+            id,
+            kind: "expense",
+            payload: {
+              clientMutationId: id,
+              date: "2026-09-12",
+              category: "FUEL",
+              amount: 1_500,
+              account: "CASH",
+              description: "Aged fuel",
+            },
+            ownerId,
+            queuedAt,
+            attempts: 0,
+          });
+          transaction.oncomplete = () => {
+            opening.result.close();
+            resolve();
+          };
+          transaction.onerror = () => reject(transaction.error);
+        };
+      }),
+    { ownerId: account.id, queuedAt: dayAgo },
+  );
+  await page.reload();
+  await readyToRecord(page);
+
+  const badge = page.getByTestId("sync-queue");
+  await expect(badge).toBeVisible();
+  await badge.locator("summary").click();
+  await expect(page.getByTestId("sync-stale-warning")).toBeVisible();
+});
+
 test("an entry recorded in another tab appears on the screen that was already open", async ({
   page,
   context,

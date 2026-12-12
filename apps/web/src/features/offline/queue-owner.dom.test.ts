@@ -3,6 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toBusinessDay } from "@mtm/domain";
 import { queueOwner, setQueueOwner } from "@mtm/domain/offline/owner";
 import { database } from "@/lib/offline/db";
+import {
+  ensurePersistentStorage,
+  resetStorageDurabilityForTests,
+  storageDurability,
+} from "@/lib/offline/storage-persistence";
 import { render } from "@/test/render";
 import { QueueOwner } from "./queue-owner";
 
@@ -56,6 +61,7 @@ async function photographWaiting() {
 
 beforeEach(async () => {
   setQueueOwner(null);
+  resetStorageDurabilityForTests();
   online(true);
   await database.pendingAttachments.clear();
 });
@@ -63,9 +69,30 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  resetStorageDurabilityForTests();
 });
 
 describe("QueueOwner", () => {
+  it("asks the browser once to keep the on-device queue through storage pressure", async () => {
+    const persist = vi.fn(async () => true);
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      onLine: true,
+      storage: { persist, persisted: vi.fn(async () => false) },
+    });
+
+    await render(createElement(QueueOwner, { ownerId: ADA, role: "MANAGER" }));
+    await vi.waitFor(() => expect(persist).toHaveBeenCalledTimes(1));
+    expect(storageDurability()).toBe("persistent");
+
+    // A second mount must not ask again in the same page lifetime.
+    await render(createElement(QueueOwner, { ownerId: ADA, role: "PARTNER" }));
+    expect(persist).toHaveBeenCalledTimes(1);
+    // The helper itself stays latched even when called directly.
+    await ensurePersistentStorage();
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+
   it("names the account before any other component's effects, wherever it sits in the page", async () => {
     // The sync badge's first drain is an ordinary effect in a component that
     // may come before this one; it must already find the account named.

@@ -11,6 +11,7 @@ import type { DrainRequest } from "@mtm/domain/offline/drain-request";
 import { setQueueOwner } from "@mtm/domain/offline/owner";
 import { flushAttachments, onAttachmentActivity } from "@/lib/offline/attachments";
 import { homeFor, rememberHome } from "@/lib/offline/home";
+import { ensurePersistentStorage } from "@/lib/offline/storage-persistence";
 import { useDrainTriggers } from "@/lib/offline/use-drain-triggers";
 import { useWakeWhenDue } from "@/lib/offline/use-wake-when-due";
 
@@ -50,6 +51,13 @@ export function QueueOwner({ ownerId, role }: { ownerId: string; role: Role }) {
   useEffect(() => {
     rememberHome(homeFor(role));
   }, [role]);
+
+  // Ask once that IndexedDB survive storage pressure. A refusal is fine; the
+  // sync panel reads the answer and warns when entries are waiting on
+  // best-effort storage.
+  useEffect(() => {
+    void ensurePersistentStorage();
+  }, [ownerId]);
 
   const drain = useCallback(async ({ force = false }: DrainRequest = {}) => {
     try {

@@ -39,6 +39,7 @@ function photo(id: string, extra: Partial<PendingPhoto> = {}): PendingPhoto {
     contentType: "image/jpeg",
     sizeBytes: 4,
     day: "2026-09-12",
+    queuedAt: 1,
     refused: false,
     ...extra,
   };

@@ -6,9 +6,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { PendingList, RefusedRow } from "@/features/offline/queue-items";
+import { QueueWarnings } from "@/features/offline/queue-warnings";
 import { StatusPopover } from "@/features/offline/sync-popover";
 import { useSync } from "@/lib/offline/use-sync";
 import { badgeStateOf } from "@/features/offline/badge-state";
+import { oldestPendingQueuedAt, queueIsStale } from "@/lib/offline/queue-age";
+import { useDeviceQueue } from "@/lib/offline/use-device-queue";
+import { useStorageDurability } from "@/lib/offline/use-storage-durability";
 import type { FlushBlock } from "@mtm/domain/offline/outcome";
 
 /**
@@ -46,6 +50,10 @@ export function SyncIndicator({ ownerId }: { ownerId: string }) {
     retryRefused,
     discardRefused,
   } = useSync(ownerId);
+  const device = useDeviceQueue();
+  const durability = useStorageDurability();
+  const oldestQueuedAt = oldestPendingQueuedAt(device.entries, device.photos, ownerId);
+  const stale = queueIsStale(oldestQueuedAt);
   const [sending, setSending] = useState(false);
 
   const sendNow = async () => {
@@ -57,13 +65,20 @@ export function SyncIndicator({ ownerId }: { ownerId: string }) {
     }
   };
 
+  const warnings = (
+    <QueueWarnings durability={durability} oldestQueuedAt={oldestQueuedAt} pending={pending} />
+  );
+
   const list = (sendable: boolean) => (
-    <PendingList
-      items={pendingItems}
-      sendable={sendable}
-      sending={sending}
-      onSend={() => void sendNow()}
-    />
+    <>
+      {warnings}
+      <PendingList
+        items={pendingItems}
+        sendable={sendable}
+        sending={sending}
+        onSend={() => void sendNow()}
+      />
+    </>
   );
 
   const state = badgeStateOf({
@@ -192,7 +207,7 @@ export function SyncIndicator({ ownerId }: { ownerId: string }) {
       visible = (
         <StatusPopover
           testId="sync-queue"
-          tone="info"
+          tone={stale || durability === "best-effort" ? "warning" : "info"}
           icon="sync"
           labelledBy={liveId}
           badge={<span data-testid="sync-pending">{text}</span>}

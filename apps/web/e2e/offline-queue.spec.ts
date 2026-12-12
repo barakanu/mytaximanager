@@ -442,6 +442,9 @@ test("a partner's day, which is only read, is not kept for a start with no netwo
 });
 
 test("a waiting entry that has sat a full day is named in the sync panel", async ({ page }) => {
+  // The sync route is staged before load so a reload cannot send the aged
+  // entry to the real server — the notice is about what is still waiting.
+  const sync = await stageSync(page);
   await signIn(page, MANAGER.identifier);
   await page.goto("/today");
   await readyToRecord(page);
@@ -494,8 +497,8 @@ test("a waiting entry that has sat a full day is named in the sync panel", async
       }),
     { ownerId: account.id, queuedAt: dayAgo },
   );
+  sync.down();
   await page.reload();
-  await readyToRecord(page);
 
   const badge = page.getByTestId("sync-queue");
   await expect(badge).toBeVisible();

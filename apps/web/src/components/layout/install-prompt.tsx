@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
+import { acceptInstallOffer } from "@/lib/offline/install-offer";
+import { useInstallOffer } from "@/lib/offline/use-install-offer";
+import { useState } from "react";
 
 /**
  * Offering to install the application.
@@ -16,12 +18,11 @@ import { Button } from "@/components/ui/button";
  * nothing rather than explaining a menu the reader would have to go and find.
  * A dismissal is remembered, because an offer that comes back every morning is
  * an offer that trains people to ignore the top of the screen.
+ *
+ * The deferred event is shared with the sync panel (`install-offer.ts`): when
+ * waiting entries sit on best-effort storage, that panel can offer Install
+ * even after this banner was dismissed.
  */
-
-interface InstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  readonly userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-}
 
 const DISMISSED_KEY = "mtm.install-dismissed";
 
@@ -49,34 +50,14 @@ function rememberDismissal(): void {
 
 export function InstallPrompt() {
   const t = useTranslations();
-  const [offer, setOffer] = useState<InstallPromptEvent | null>(null);
+  const offer = useInstallOffer();
+  const [hidden, setHidden] = useState(() => dismissedBefore());
 
-  useEffect(() => {
-    if (dismissedBefore()) return;
-
-    const capture = (event: Event) => {
-      // Kept rather than let through: the browser's own bar appears where it
-      // likes, and this one sits inside the layout where it can be dismissed.
-      event.preventDefault();
-      setOffer(event as InstallPromptEvent);
-    };
-
-    window.addEventListener("beforeinstallprompt", capture);
-    // Once installed the offer is meaningless, and the event never fires again.
-    const installed = () => setOffer(null);
-    window.addEventListener("appinstalled", installed);
-
-    return () => {
-      window.removeEventListener("beforeinstallprompt", capture);
-      window.removeEventListener("appinstalled", installed);
-    };
-  }, []);
-
-  if (!offer) return null;
+  if (!offer || hidden) return null;
 
   const dismiss = () => {
     rememberDismissal();
-    setOffer(null);
+    setHidden(true);
   };
 
   return (
@@ -89,10 +70,7 @@ export function InstallPrompt() {
         size="sm"
         data-testid="install"
         onClick={() => {
-          void offer.prompt();
-          // Whatever the answer, the offer is spent: `prompt()` may be called
-          // once per event.
-          setOffer(null);
+          void acceptInstallOffer();
         }}
       >
         {t("sync.install")}

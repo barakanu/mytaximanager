@@ -25,7 +25,7 @@ public tree.
 ### Fixed
 
 - SonarCloud reliability and security findings: string sorts use an explicit compare function, `reduce` calls carry an initial value, host tools are resolved to absolute paths before `spawn`/`execFile`, Docker package installs use `--ignore-scripts` with an explicit rebuild of allowed native packages, and historical Prisma migrations are excluded from Automatic Analysis so PostgreSQL SQL is not scored as PL/SQL.
-- SonarCloud S5332 on `nodemailer.createTransport` (clear-text HTTP false positive): the SMTP factory lives in `smtp-transport.ts`, and that file plus the in-memory test mailbox are ignored for the rule; production options still force TLS via `secure` / `requireTLS`.
+- SonarCloud S5332 on `nodemailer.createTransport` (clear-text HTTP false positive): the SMTP factory lives in `smtp-transport.ts` (ignored for that rule), the test mailbox is a pure in-memory `sendMail` stub, and production options still force TLS via `secure` / `requireTLS`.
 
 ## [0.14.1] - 2026-12-11
 

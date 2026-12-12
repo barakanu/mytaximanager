@@ -49,7 +49,10 @@ type Values = Record<string, string | number>;
 
 /** The public origin links are built on (`APP_URL`), without a trailing slash. */
 export function appOrigin(environment: NodeJS.ProcessEnv = process.env): string {
-  return (environment.APP_URL ?? "http://localhost:3010").replace(/\/+$/, "");
+  const base = environment.APP_URL ?? "https://localhost:3010";
+  let end = base.length;
+  while (end > 0 && base.charAt(end - 1) === "/") end -= 1;
+  return base.slice(0, end);
 }
 
 /**

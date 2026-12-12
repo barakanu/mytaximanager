@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolveTool } from "./lib/resolve-tool.mjs";
 import { runMain } from "./lib/run-main.mjs";
 
 const SCHEMA = "packages/database/prisma/schema.prisma";
@@ -17,7 +18,7 @@ const SCHEMA = "packages/database/prisma/schema.prisma";
 /** Formats a schema file in place, as `pnpm format` does. */
 function prismaFormat(path) {
   execFileSync(
-    "pnpm",
+    resolveTool("pnpm"),
     ["--filter", "@mtm/database", "exec", "prisma", "format", "--schema", path],
     {
       stdio: "pipe",

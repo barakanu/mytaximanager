@@ -341,8 +341,7 @@ async function keep(key, response) {
  */
 async function keepDays(days) {
   const wanted = [...new Set(days.filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)))]
-    .sort()
-    .reverse()
+    .sort((a, b) => b.localeCompare(a))
     .slice(0, MAX_KEPT_DAYS);
   const cache = await caches.open(PAGES_CACHE);
 

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveTool } from "../../../../scripts/lib/resolve-tool";
 // The one statement of "which database may be emptied", shared with the
 // truncate script and the Playwright configuration, and tested by
 // `pnpm test:tooling`.
@@ -72,7 +73,7 @@ export function resetDatabase(): void {
   // Delegated to the database package rather than inlined here: the workspace
   // resolves its own specifiers, and the same command is useful by hand. One
   // process truncates and seeds; two `pnpm` starts used to dominate the file.
-  execFileSync("pnpm", ["--filter", "@mtm/database", "run", "reset-fixture"], {
+  execFileSync(resolveTool("pnpm"), ["--filter", "@mtm/database", "run", "reset-fixture"], {
     stdio: "inherit",
     env: {
       ...process.env,

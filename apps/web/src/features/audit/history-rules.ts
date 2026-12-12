@@ -142,5 +142,5 @@ export function changedFields(
   return [...keys]
     .filter((key) => auditFieldKind(key) !== "hidden")
     .filter((key) => !sameValue(before?.[key], after?.[key]))
-    .sort();
+    .sort((a, b) => a.localeCompare(b));
 }

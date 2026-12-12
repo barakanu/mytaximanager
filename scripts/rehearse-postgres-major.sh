@@ -55,7 +55,7 @@ usage() {
   sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//' >&2
 }
 
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
   case $1 in
     --from)
       from=${2:?--from needs a tag or a commit}
@@ -75,11 +75,11 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
-if [ -z "$from" ]; then
+if [[ -z "$from" ]]; then
   usage
   exit 64
 fi
-if [ -n "$seed_dump" ] && [ ! -r "$seed_dump" ]; then
+if [[ -n "$seed_dump" ]] && [[ ! -r "$seed_dump" ]]; then
   echo "rehearsal: cannot read the seed dump $seed_dump" >&2
   exit 64
 fi
@@ -111,7 +111,7 @@ disposable=$(
     );
   ' "$project"
 )
-if [ "$disposable" != "yes" ]; then
+if [[ "$disposable" != "yes" ]]; then
   cat >&2 <<EOF
 Refusing to rehearse in the Compose project "$project".
 
@@ -179,10 +179,10 @@ fail() {
 
 teardown() {
   local status=$?
-  if [ "$status" -ne 0 ]; then
+  if [[ "$status" -ne 0 ]]; then
     new logs --no-color --tail 60 db migrate backup 2>/dev/null || true
   fi
-  if [ "$keep" -eq 1 ]; then
+  if [[ "$keep" -eq 1 ]]; then
     echo "Kept: compose project $project, volume $aside_volume, network $edge_network, work directory $work"
   else
     new down --volumes --remove-orphans >/dev/null 2>&1 || true
@@ -306,7 +306,7 @@ new_image=$(new config --format json | node -e '
   let text = "";
   process.stdin.on("data", (chunk) => (text += chunk));
   process.stdin.on("end", () => process.stdout.write(JSON.parse(text).services.db.image));')
-[ "$old_image" != "$new_image" ] || fail "$from runs the database image this checkout runs: nothing to cross"
+[[ "$old_image" != "$new_image" ]] || fail "$from runs the database image this checkout runs: nothing to cross"
 pass "from $from (${old_image%%@*}) to this checkout (${new_image%%@*})"
 
 step "Building the images of $from and of this checkout"
@@ -338,7 +338,7 @@ mv "$work/stack.env.next" "$work/stack.env"
 current_args=("${old_args[@]}")
 old up --detach --wait db storage
 old_major=$(server_major)
-if [ -n "$seed_dump" ]; then
+if [[ -n "$seed_dump" ]]; then
   # Owners and grants are left out, as docker/restore.sh leaves them out: the
   # migrate service that follows provisions the roles of this stack.
   old exec -T db pg_restore --exit-on-error --single-transaction --no-owner --no-privileges \
@@ -369,7 +369,7 @@ printf '%s' "$canary" |
   old run --rm --no-deps -T backup rclone rcat --header-upload "Content-Type: image/jpeg" "mtmstore:$bucket/$object_key"
 snapshot >"$work/before.txt"
 ledger_lines=$(psql_owner -c 'SELECT count(*) FROM ledger_entries')
-[ "$ledger_lines" -gt 0 ] || fail "the old stack's ledger is empty: nothing to carry across"
+[[ "$ledger_lines" -gt 0 ]] || fail "the old stack's ledger is empty: nothing to carry across"
 tables=$(grep -c '^rows ' "$work/before.txt")
 rows=$(awk '$1 == "rows" { total += $3 } END { print total }' "$work/before.txt")
 migrations_before=$(awk '$1 == "rows" && $2 == "_prisma_migrations" { print $3 }' "$work/before.txt")
@@ -379,7 +379,7 @@ step "1. The last backup of the previous major, with the application stopped"
 old run --rm --no-deps -T backup once || fail "the old stack's backup run failed"
 dumps=$(old run --rm --no-deps -T --entrypoint /bin/sh backup -c \
   "find /backups -maxdepth 1 -name 'mytaximanager-*.dump.age' | wc -l")
-[ "$dumps" = 1 ] || fail "expected one dump in the backup tree, found $dumps"
+[[ "$dumps" = 1 ]] || fail "expected one dump in the backup tree, found $dumps"
 pass "one encrypted dump, written by $from's own backup service"
 old down >/dev/null 2>&1
 pass "the old stack is stopped; its volumes stand"
@@ -392,14 +392,14 @@ if new up --detach >"$work/refused-up.log" 2>&1; then
   fail "\`docker compose up -d\` succeeded over the previous major's volume"
 fi
 db_container=$(new ps --all --quiet db)
-[ -n "$db_container" ] || fail "no db container was created"
+[[ -n "$db_container" ]] || fail "no db container was created"
 new logs --no-color db >"$work/refused-db.log" 2>&1
 grep -q "there appears to be PostgreSQL data in" "$work/refused-db.log" ||
   fail "the database did not say why it refused to start"
 for service in migrate app worker backup; do
   if running | grep -qx "$service"; then fail "'$service' is running although the database refused to start"; fi
   container=$(new ps --all --quiet "$service")
-  if [ -n "$container" ]; then
+  if [[ -n "$container" ]]; then
     started=$(docker inspect --format '{{.State.StartedAt}}' "$container")
     case $started in
       0001-01-01*) ;;
@@ -409,7 +409,7 @@ for service in migrate app worker backup; do
 done
 if running | grep -qx db; then
   health=$(docker inspect --format '{{.State.Health.Status}}' "$db_container")
-  [ "$health" != healthy ] || fail "the database reports healthy over the previous major's volume"
+  [[ "$health" != healthy ]] || fail "the database reports healthy over the previous major's volume"
 fi
 new down >/dev/null 2>&1
 volume_holds "$data_volume" PG_VERSION || fail "the previous major's files are gone from the volume"
@@ -447,8 +447,8 @@ current_args=("${new_args[@]}")
   fail "docker/restore.sh failed"
 }
 new_major=$(server_major)
-[ "$new_major" -gt "$old_major" ] || fail "the restored database runs PostgreSQL $new_major, not a later major than $old_major"
-[ "$(psql_owner -c 'SHOW data_checksums')" = on ] || fail "the new cluster has no page checksums"
+[[ "$new_major" -gt "$old_major" ]] || fail "the restored database runs PostgreSQL $new_major, not a later major than $old_major"
+[[ "$(psql_owner -c 'SHOW data_checksums')" = on ]] || fail "the new cluster has no page checksums"
 pass "restored into PostgreSQL $new_major, page checksums on, migrated and granted by this checkout's migrate image"
 
 step "6. The books, before and after"
@@ -461,9 +461,9 @@ grep '^rows ' "$work/after.txt" | grep -v '^rows _prisma_migrations ' >"$work/ro
 cp "$work/rows-after.txt" "$work/rows-compared.txt"
 if ! grep -q '^rows fleets ' "$work/rows-before.txt"; then
   accounts=$(awk '$2 == "users" { print $3 }' "$work/rows-before.txt")
-  [ "$(awk '$2 == "fleets" { print $3 }' "$work/rows-after.txt")" = 1 ] ||
+  [[ "$(awk '$2 == "fleets" { print $3 }' "$work/rows-after.txt")" = 1 ]] ||
     fail "the books did not become one fleet: $(grep '^rows fleets ' "$work/rows-after.txt")"
-  [ "$(awk '$2 == "memberships" { print $3 }' "$work/rows-after.txt")" = "$accounts" ] ||
+  [[ "$(awk '$2 == "memberships" { print $3 }' "$work/rows-after.txt")" = "$accounts" ]] ||
     fail "not every one of the $accounts accounts became a member of that fleet"
   grep -Ev '^rows (fleets|memberships) ' "$work/rows-after.txt" >"$work/rows-compared.txt"
   pass "the books became one fleet, and each of the $accounts accounts a member of it"
@@ -474,9 +474,9 @@ fi
 # (20261017094500_require_mfa_is_frozen): every account owes a second factor,
 # and enrolls one at its next sign-in.
 if ! grep -q '^rows platform_settings ' "$work/rows-before.txt"; then
-  [ "$(awk '$2 == "platform_settings" { print $3 }' "$work/rows-after.txt")" = 1 ] ||
+  [[ "$(awk '$2 == "platform_settings" { print $3 }' "$work/rows-after.txt")" = 1 ]] ||
     fail "the platform's settings are not one row: $(grep '^rows platform_settings ' "$work/rows-after.txt")"
-  [ "$(psql_owner -c 'SELECT "requireMfa" FROM platform_settings')" = t ] ||
+  [[ "$(psql_owner -c 'SELECT "requireMfa" FROM platform_settings')" = t ]] ||
     fail "the move left a second factor optional"
   grep -Ev '^rows platform_settings ' "$work/rows-compared.txt" >"$work/rows-settings.txt"
   mv "$work/rows-settings.txt" "$work/rows-compared.txt"
@@ -484,11 +484,11 @@ if ! grep -q '^rows platform_settings ' "$work/rows-before.txt"; then
 fi
 # Any other table this checkout's migrations add holds no row a previous release wrote.
 unequal=$(diff "$work/rows-before.txt" "$work/rows-compared.txt" | grep '^[<>]' | grep -v '^> rows [a-z_]* 0$' || true)
-[ -z "$unequal" ] || fail "row counts differ: $unequal"
+[[ -z "$unequal" ]] || fail "row counts differ: $unequal"
 migrations_after=$(awk '$1 == "rows" && $2 == "_prisma_migrations" { print $3 }' "$work/after.txt")
-[ "$migrations_after" -ge "$migrations_before" ] || fail "migrations went from $migrations_before to $migrations_after"
+[[ "$migrations_after" -ge "$migrations_before" ]] || fail "migrations went from $migrations_before to $migrations_after"
 pass "every table holds the rows it held ($tables tables, $rows rows)"
-if [ "$migrations_after" = "$migrations_before" ]; then
+if [[ "$migrations_after" = "$migrations_before" ]]; then
   cmp -s "$work/before.txt" "$work/after.txt" ||
     fail "same schema, different snapshot: $(diff "$work/before.txt" "$work/after.txt" | head -n 6)"
   pass "same migrations on both sides: the two snapshots are identical, $(wc -l <"$work/after.txt" | tr -d ' ') lines (digests, columns, constraints, indexes, triggers, functions, grants)"
@@ -501,7 +501,7 @@ else
     <(git -C "$repo" ls-tree --name-only "$from_commit" "$migrations_dir/" | sed 's#.*/##' | sort) \
     <(ls "$repo/$migrations_dir" | sort) |
     while read -r migration; do
-      [ -f "$repo/$migrations_dir/$migration/migration.sql" ] || continue
+      [[ -f "$repo/$migrations_dir/$migration/migration.sql" ]] || continue
       sed -nE \
         -e 's/.*DROP TRIGGER (IF EXISTS )?"([^"]+)" ON "([^"]+)".*/trigger \3 \2/p' \
         -e 's/.*DROP FUNCTION (IF EXISTS )?"([^"]+)".*/function \2/p' \
@@ -514,7 +514,7 @@ else
     lost=$(comm -23 <(grep "^$kind " "$work/before.txt" | cut -d' ' -f"${named#* }" | sort -u) \
       <(grep "^$kind " "$work/after.txt" | cut -d' ' -f"${named#* }" | sort -u) |
       comm -23 - <(grep "^$kind " <<<"$retired" | sort -u))
-    [ -z "$lost" ] || fail "a $kind is gone, and no migration of this checkout drops it: $lost"
+    [[ -z "$lost" ]] || fail "a $kind is gone, and no migration of this checkout drops it: $lost"
   done
   gone=$(comm -23 <(grep -E '^(trigger|function) ' "$work/before.txt" | cut -d' ' -f1-3 | sed -E 's/^(function [^ ]+) .*/\1/' | sort -u) \
     <(grep -E '^(trigger|function) ' "$work/after.txt" | cut -d' ' -f1-3 | sed -E 's/^(function [^ ]+) .*/\1/' | sort -u) | paste -sd, - | sed 's/,/, /g')
@@ -526,11 +526,11 @@ grep -q '^role mtm_app superuser=false createdb=false createrole=false bypassrls
   fail "the application role is not the plain role it should be: $(grep '^role mtm_app' "$work/after.txt")"
 grep -q '^role mtm_backup superuser=false createdb=false createrole=false bypassrls=true login=true$' "$work/after.txt" ||
   fail "the backup role is not the plain role it should be: $(grep '^role mtm_backup' "$work/after.txt")"
-[ "$(grep '^owner ' "$work/after.txt" | grep -cv ' mtm$' || true)" = 0 ] || fail "a table is not the schema owner's"
+[[ "$(grep '^owner ' "$work/after.txt" | grep -cv ' mtm$' || true)" = 0 ]] || fail "a table is not the schema owner's"
 # The application sees a fleet's rows once its session names that fleet, as
 # every request does; the books are the one fleet's.
 fleet=$(psql_owner -c 'SELECT id FROM fleets LIMIT 1')
-[ "$(psql_as mtm_app "$app_password" -c "SET app.fleet_id = '$fleet'; SELECT count(*) FROM ledger_entries")" = "$ledger_lines" ] ||
+[[ "$(psql_as mtm_app "$app_password" -c "SET app.fleet_id = '$fleet'; SELECT count(*) FROM ledger_entries")" = "$ledger_lines" ]] ||
   fail "the application role does not read the ledger"
 for refused in \
   'CREATE TABLE rehearsal_probe (id int)' \
@@ -546,7 +546,7 @@ done
 for refused in 'UPDATE ledger_entries SET amount = amount + 1' 'DELETE FROM ledger_entries' 'TRUNCATE ledger_entries'; do
   if psql_owner -c "$refused" >/dev/null 2>&1; then fail "the ledger let its owner: $refused"; fi
 done
-[ "$(psql_as mtm_backup "$backup_password" -c 'SELECT count(*) FROM ledger_entries')" = "$ledger_lines" ] ||
+[[ "$(psql_as mtm_backup "$backup_password" -c 'SELECT count(*) FROM ledger_entries')" = "$ledger_lines" ]] ||
   fail "the backup role does not read the ledger"
 if psql_as mtm_backup "$backup_password" -c 'SET default_transaction_read_only = off; UPDATE users SET name = name' >/dev/null 2>&1; then
   fail "the backup role may update rows"
@@ -571,7 +571,7 @@ new exec -T app node -e '
     })
     .catch((error) => { console.error(String(error)); process.exit(1); });' >"$work/health.json" ||
   fail "the application does not report healthy"
-[ "$(new run --rm --no-deps -T backup rclone cat "mtmstore:$bucket/$object_key")" = "$canary" ] ||
+[[ "$(new run --rm --no-deps -T backup rclone cat "mtmstore:$bucket/$object_key")" = "$canary" ]] ||
   fail "the photograph written before the move does not read back"
 new run --rm --no-deps -T backup once || fail "the backup run on the new major failed"
 snapshot >"$work/after-up.txt"
@@ -591,7 +591,7 @@ docker run --rm --user 0 --entrypoint /bin/sh \
   -v "$aside_volume:/from:ro" -v "$data_volume:/to" "$helper_image" -c 'cp -a /from/. /to/'
 current_args=("${old_args[@]}")
 old up --detach --wait db >/dev/null 2>&1
-[ "$(server_major)" = "$old_major" ] || fail "the way back does not run PostgreSQL $old_major"
+[[ "$(server_major)" = "$old_major" ]] || fail "the way back does not run PostgreSQL $old_major"
 snapshot >"$work/rolled-back.txt"
 cmp -s "$work/before.txt" "$work/rolled-back.txt" ||
   fail "the books on the way back differ: $(diff "$work/before.txt" "$work/rolled-back.txt" | head -n 5)"

@@ -41,7 +41,9 @@ export function encodeTotpSecretBase32(secret: Buffer): string {
 
 /** Decode a base32 secret (padding and case ignored). */
 export function decodeTotpSecretBase32(encoded: string): Buffer {
-  const cleaned = encoded.replace(/=+$/u, "").toUpperCase().replace(/\s+/gu, "");
+  let withoutPad = encoded;
+  while (withoutPad.endsWith("=")) withoutPad = withoutPad.slice(0, -1);
+  const cleaned = withoutPad.toUpperCase().replace(/\s+/gu, "");
   let bits = 0;
   let value = 0;
   const bytes: number[] = [];

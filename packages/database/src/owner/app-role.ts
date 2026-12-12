@@ -345,8 +345,12 @@ async function verifyAppRole(
   }
   const misgranted = tables
     .map(({ tablename }) => {
-      const expected = [...(TABLE_PRIVILEGES[tablename] ?? [])].sort().join(", ");
-      const actual = [...(heldByTable.get(tablename) ?? [])].sort().join(", ");
+      const expected = [...(TABLE_PRIVILEGES[tablename] ?? [])]
+        .sort((a, b) => a.localeCompare(b))
+        .join(", ");
+      const actual = [...(heldByTable.get(tablename) ?? [])]
+        .sort((a, b) => a.localeCompare(b))
+        .join(", ");
       return expected === actual ? null : `${tablename} holds [${actual}], not [${expected}]`;
     })
     .filter((line): line is string => line !== null);
@@ -366,11 +370,11 @@ async function verifyAppRole(
   );
   const expectedColumns = Object.entries(COLUMN_PRIVILEGES)
     .flatMap(([table, { UPDATE: columns }]) => columns.map((column) => `${table}.${column} UPDATE`))
-    .sort()
+    .sort((a, b) => a.localeCompare(b))
     .join(", ");
   const actualColumns = heldColumns
     .map((row) => row.grant)
-    .sort()
+    .sort((a, b) => a.localeCompare(b))
     .join(", ");
   const misgrantedColumns =
     expectedColumns === actualColumns

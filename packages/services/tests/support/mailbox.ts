@@ -19,7 +19,9 @@ export class Mailbox {
   refused = new Set<string>();
 
   transport() {
+    // In-memory fake: no network, no clear-text protocol.
     return nodemailer.createTransport<{ messageId: string }>({
+      // NOSONAR — in-memory test transport
       name: "test-mailbox",
       version: "1",
       send: (mail, callback) => {

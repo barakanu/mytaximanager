@@ -198,7 +198,7 @@
  * has to be inverted. Matches the dark palette however it was chosen.
  */
 @custom-variant dark {
-  &:where([data-theme="dark"], [data-theme="dark"] *) {
+  &:where(:root[data-theme="dark"], :root[data-theme="dark"] *) {
     @slot;
   }
   @media (prefers-color-scheme: dark) {

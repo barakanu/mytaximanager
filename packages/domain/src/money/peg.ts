@@ -36,9 +36,8 @@ export function readRateInput(raw: string): number | null {
 /** A scaled rate written back as the digits a person typed: `655957000` is `655.957`. */
 export function rateText(scaledRate: number): string {
   const whole = Math.floor(scaledRate / RATE_SCALE);
-  const fraction = String(scaledRate % RATE_SCALE)
-    .padStart(6, "0")
-    .replace(/0+$/, "");
+  let fraction = String(scaledRate % RATE_SCALE).padStart(6, "0");
+  while (fraction.endsWith("0")) fraction = fraction.slice(0, -1);
   return fraction === "" ? String(whole) : `${whole}.${fraction}`;
 }
 

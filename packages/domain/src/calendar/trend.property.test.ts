@@ -6,6 +6,8 @@ import { MOST_TREND_BARS, trendBuckets } from "./trend";
 
 /** The bars of any period up to forty years, not the handful an example names. */
 describe("the bars of a trend", () => {
+  // Up to forty years of buckets under v8 coverage: keep a generous budget so
+  // a loaded `pnpm check` does not flake on the wall clock.
   it("cover every day of the period once, in order, within the bars a phone can label", () => {
     fc.assert(
       fc.property(businessDay, fc.integer({ min: 0, max: 14_600 }), (from, span) => {
@@ -31,5 +33,5 @@ describe("the bars of a trend", () => {
         }
       }),
     );
-  });
+  }, 20_000);
 });

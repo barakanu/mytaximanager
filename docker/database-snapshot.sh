@@ -42,7 +42,7 @@
 set -euo pipefail
 
 compose_args=()
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
   case $1 in
     --)
       shift

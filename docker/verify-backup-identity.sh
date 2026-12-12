@@ -61,7 +61,7 @@ all=0
 objects=3
 compose_args=()
 
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
   case $1 in
     --identity)
       identities+=("${2:?--identity needs a path}")
@@ -91,22 +91,22 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[ "${#identities[@]}" -gt 0 ] || { usage >&2; exit 64; }
-[ -z "$dump" ] || [ "$all" -eq 0 ] || { echo "--dump and --all are exclusive" >&2; exit 64; }
+[[ "${#identities[@]}" -gt 0 ]] || { usage >&2; exit 64; }
+[[ -z "$dump" ]] || [[ "$all" -eq 0 ]] || { echo "--dump and --all are exclusive" >&2; exit 64; }
 case $objects in
   '' | *[!0-9]*) echo "--objects takes a count" >&2; exit 64 ;;
 esac
 stdin_keys=
 for file in "${identities[@]}"; do
-  if [ "$file" = "-" ]; then
+  if [[ "$file" = "-" ]]; then
     # Read once, and held in this process's memory for the two container runs
     # that need it. Never a file: on the host this is most useful against, the
     # identity is the one thing that must not come to rest.
-    [ -z "$stdin_keys" ] || { echo "--identity - given twice" >&2; exit 64; }
+    [[ -z "$stdin_keys" ]] || { echo "--identity - given twice" >&2; exit 64; }
     stdin_keys=$(cat)
-    [ -n "$stdin_keys" ] || { echo "no identity on standard input" >&2; exit 66; }
+    [[ -n "$stdin_keys" ]] || { echo "no identity on standard input" >&2; exit 66; }
   else
-    [ -r "$file" ] || { echo "cannot read identity: $file" >&2; exit 66; }
+    [[ -r "$file" ]] || { echo "cannot read identity: $file" >&2; exit 66; }
   fi
 done
 
@@ -137,7 +137,7 @@ in_backup() {
 # file holding several keys, so several `--identity` files concatenate.
 keys() {
   for file in "${identities[@]}"; do
-    if [ "$file" = "-" ]; then
+    if [[ "$file" = "-" ]]; then
       printf '%s\n' "$stdin_keys"
     else
       cat "$file"
@@ -156,7 +156,7 @@ step "The recipients this stack encrypts to"
 # at: what Compose gives the container is what the next backup will encrypt to.
 # shellcheck disable=SC2016 # read by the container's shell, not by this one
 recipients=$(in_backup 'printf %s "${AGE_PUBLIC_KEY:-}"' | tr ',' '\n' | tr ' ' '\n' | grep . || true)
-[ -n "$recipients" ] || fail "the backup service has no AGE_PUBLIC_KEY"
+[[ -n "$recipients" ]] || fail "the backup service has no AGE_PUBLIC_KEY"
 
 covered=0
 while IFS= read -r recipient; do
@@ -169,7 +169,7 @@ while IFS= read -r recipient; do
 done <<EOF
 $recipients
 EOF
-if [ "$covered" -eq 0 ]; then
+if [[ "$covered" -eq 0 ]]; then
   printf '\n' >&2
   printf 'The identity you gave opens none of the recipients this stack writes to.\n' >&2
   printf 'Every backup it takes from now on is a file nobody can read.\n' >&2
@@ -179,16 +179,16 @@ if [ "$covered" -eq 0 ]; then
 fi
 
 step "The dumps"
-if [ -n "$dump" ]; then
+if [[ -n "$dump" ]]; then
   # shellcheck disable=SC2016 # expanded by the container's shell, not by this one
   chosen=$(in_backup 'test -f "/backups/$1" && echo "/backups/$1"' sh "$dump") ||
     fail "no such dump in the backup directory: $dump"
-elif [ "$all" -eq 1 ]; then
+elif [[ "$all" -eq 1 ]]; then
   chosen=$(in_backup 'ls -1 /backups/*.dump.age 2>/dev/null | sort')
 else
   chosen=$(in_backup 'ls -1 /backups/*.dump.age 2>/dev/null | sort | tail -1')
 fi
-[ -n "$chosen" ] || fail "the backup directory holds no dump"
+[[ -n "$chosen" ]] || fail "the backup directory holds no dump"
 
 # One container for every dump and object: the identity is read once, into a
 # memory-backed /tmp, and the archives are decrypted into a pipe. `pg_restore
@@ -216,7 +216,7 @@ report=$(keys | in_backup '
     for table in ledger_entries audit_events users operations; do
       printf %s\\n "$toc" | grep -q "TABLE DATA public $table " || missing="$missing $table"
     done
-    if [ -n "$missing" ]; then
+    if [[ -n "$missing" ]]; then
       echo "incomplete $dump$missing"
       status=1
     else
@@ -224,11 +224,11 @@ report=$(keys | in_backup '
     fi
   done
 
-  if [ "$objects" -gt 0 ]; then
+  if [[ "$objects" -gt 0 ]]; then
     find /backups/objects -type f -name "*.age" 2>/dev/null | sort | head -n "$objects" |
       while IFS= read -r object; do
         bytes=$(age -d -i /tmp/identity "$object" | wc -c) || bytes=0
-        if [ "$bytes" -gt 0 ]; then
+        if [[ "$bytes" -gt 0 ]]; then
           echo "object $object $bytes"
         else
           echo "unreadable $object"
@@ -254,7 +254,7 @@ while IFS=' ' read -r kind path a b c; do
       fail "does not open with the identity given: $path"
       ;;
     incomplete)
-      fail "opens but is missing$( [ -n "${a:-}" ] && printf ' %s' "$a" "${b:-}" "${c:-}"): $path"
+      fail "opens but is missing$( [[ -n "${a:-}" ]] && printf ' %s' "$a" "${b:-}" "${c:-}"): $path"
       ;;
     '') ;;
     *) fail "$kind $path $a $b $c" ;;
@@ -263,7 +263,7 @@ done <<EOF
 $report
 EOF
 
-[ "$opened" -gt 0 ] || fail "no dump was opened"
+[[ "$opened" -gt 0 ]] || fail "no dump was opened"
 
 printf '\nEvery dump checked opens with the identity you hold, and reads as a whole\n'
 printf 'PostgreSQL archive. Keep that identity somewhere this server is not.\n'

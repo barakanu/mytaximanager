@@ -54,7 +54,7 @@ disposable=$(
     );
   ' "$project"
 )
-if [ "$disposable" != "yes" ]; then
+if [[ "$disposable" != "yes" ]]; then
   cat >&2 <<EOF
 Refusing to run the drill in the Compose project "$project".
 

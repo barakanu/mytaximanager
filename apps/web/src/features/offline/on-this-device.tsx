@@ -70,7 +70,7 @@ export function OnThisDevice({
 }) {
   const t = useTranslations();
   const titleId = useId();
-  const kindsKey = [...kinds].sort().join(",");
+  const kindsKey = [...kinds].sort((a, b) => a.localeCompare(b)).join(",");
 
   // Read from the one live query every queue screen shares; the rows are
   // built as the sync badge builds them, so the same entry reads the same in

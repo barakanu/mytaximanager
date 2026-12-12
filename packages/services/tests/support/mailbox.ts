@@ -19,7 +19,8 @@ export class Mailbox {
   refused = new Set<string>();
 
   transport() {
-    // In-memory fake: no network. S5332 maps createTransport to clear-text HTTP.
+    // In-memory fake: no network. S5332 maps createTransport to clear-text HTTP
+    // and is ignored for this file in `.sonarcloud.properties`.
     // NOSONAR typescript:S5332
     return nodemailer.createTransport<{ messageId: string }>({
       name: "test-mailbox",

@@ -1,5 +1,8 @@
-import nodemailer, { type Transporter } from "nodemailer";
+import { type Transporter } from "nodemailer";
 import { fleetSettings } from "../shared/fleet-settings";
+import { openSmtpTransport, type SmtpTransportOptions } from "./smtp-transport";
+
+export type { SmtpTransportOptions };
 
 /**
  * Outbound email: the weekly digest, the reminders a push could not carry, and
@@ -28,19 +31,6 @@ function flag(value: string | undefined): boolean | undefined {
   if (normalised === "true" || normalised === "1") return true;
   if (normalised === "false" || normalised === "0") return false;
   return undefined;
-}
-
-export interface SmtpTransportOptions {
-  readonly host: string;
-  readonly port: number;
-  /** Implicit TLS from the first byte (port 465, or `SMTP_SECURE=true`). */
-  readonly secure: boolean;
-  /**
-   * STARTTLS is required, not merely attempted. Without it nodemailer upgrades
-   * only when the server offers to, so anyone between the worker and the relay
-   * who strips the offer reads the credentials and the digest in clear.
-   */
-  readonly requireTLS: boolean;
 }
 
 /**
@@ -75,17 +65,8 @@ function transporter(): Transporter<unknown> | null {
 
   const user = process.env.SMTP_USER;
   const pass = process.env.SMTP_PASSWORD;
-
-  // Nodemailer's factory is flagged as clear-text HTTP (S5332); the options
-  // always set `secure` or `requireTLS` (see smtpTransportOptions).
-  // NOSONAR typescript:S5332 — SMTP with TLS, not HTTP
-  cached = nodemailer.createTransport({
-    ...options,
-    ...(user && pass ? { auth: { user, pass } } : {}),
-    connectionTimeout: SMTP_TIMEOUT_MS,
-    greetingTimeout: SMTP_TIMEOUT_MS,
-    socketTimeout: SMTP_TIMEOUT_MS,
-  });
+  const auth = user && pass ? { user, pass } : null;
+  cached = openSmtpTransport(options, auth, SMTP_TIMEOUT_MS);
   return cached;
 }
 

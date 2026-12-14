@@ -26,7 +26,7 @@
     "@mtm/domain": "workspace:*",
     "@mtm/platform": "workspace:*",
     "@simplewebauthn/server": "14.1.0",
-    "nodemailer": "10.6.3",
+    "nodemailer": "10.6.4",
     "web-push": "4.0.0"
   },
   "devDependencies": {
